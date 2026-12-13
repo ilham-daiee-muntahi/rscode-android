@@ -487,6 +487,55 @@ pub fn run_android_feature_tests(
         },
     ));
 
+    // 10b. Termux Integrated Terminal Bridge
+    probes.push(run_probe(
+        "termux_terminal_bridge",
+        "Termux Integrated Terminal Bridge",
+        &mut on_progress,
+        || {
+            if !crate::terminal::pty::is_android_termux_available() {
+                return Err("Termux not ready (install Termux & tap DBG -> Termux to grant RUN_COMMAND)".to_owned());
+            }
+            let (tx, mut rx) = unbounded::<PtyEvent>();
+            let env = HashMap::new();
+            let _pty = Pty::spawn(
+                Path::new(crate::terminal::pty::TERMUX_BASH),
+                &["-c".to_owned(), "echo RSCODE_TERMUX_OK; uname -m".to_owned()],
+                Path::new("/storage/emulated/0"),
+                &env,
+                80,
+                24,
+                false,
+                tx,
+            )
+            .map_err(|e| format!("Termux Pty::spawn failed: {e}"))?;
+
+            let mut output = Vec::new();
+            let mut exit_code = None;
+            let deadline = Instant::now() + Duration::from_secs(12);
+            while Instant::now() < deadline {
+                match rx.try_recv() {
+                    Ok(PtyEvent::Data(bytes)) => output.extend_from_slice(&bytes),
+                    Ok(PtyEvent::Exit(code)) => {
+                        exit_code = code;
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(25)),
+                }
+            }
+            let text = String::from_utf8_lossy(&output).into_owned();
+            if !text.contains("RSCODE_TERMUX_OK") {
+                return Err(format!(
+                    "Termux PTY did not return RSCODE_TERMUX_OK (exit={exit_code:?}). output={text:?}"
+                ));
+            }
+            Ok((
+                format!("Termux bash PTY bridge OK (exit={exit_code:?})"),
+                format!("captured {} bytes: {}", output.len(), text.trim()),
+            ))
+        },
+    ));
+
     // 11. Open VSX Marketplace HTTP (Android HttpURLConnection transport)
     probes.push(run_probe(
         "open_vsx_gallery_http",

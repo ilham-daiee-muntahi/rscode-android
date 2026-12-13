@@ -10,4 +10,6 @@
     public void onNativeStatus(java.lang.String, boolean);
     public void onFirstFrameDrawn();
     public byte[] httpRequest(java.lang.String, java.lang.String, java.lang.String[], byte[], int);
+    public boolean isTermuxAvailable();
+    public java.lang.String launchTermuxCommand(java.lang.String, java.lang.String[], java.lang.String);
 }

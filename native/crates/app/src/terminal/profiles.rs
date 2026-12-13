@@ -381,6 +381,10 @@ pub fn system_shell(env: &HashMap<String, String>) -> String {
     if cfg!(windows) {
         return powershell_paths(env).into_iter().next().unwrap_or_else(|| "powershell.exe".into());
     }
+    #[cfg(target_os = "android")]
+    if super::pty::is_android_termux_available() {
+        return super::pty::TERMUX_BASH.into();
+    }
     let fallback = if cfg!(target_os = "android") { "/system/bin/sh" } else { "sh" };
     let shell = env.get("SHELL").cloned().filter(|shell| !shell.is_empty()).or_else(login_shell).unwrap_or_else(|| fallback.into());
     if shell == "/bin/false" {

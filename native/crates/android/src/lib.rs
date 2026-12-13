@@ -213,6 +213,64 @@ mod imp {
         })
     }
 
+    fn execute_android_termux_available(jvm: &JavaVM, activity: &GlobalRef) -> bool {
+        let Ok(mut env) = jvm.attach_current_thread() else { return false };
+        let res = env.call_method(activity.as_obj(), "isTermuxAvailable", "()Z", &[]);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return false;
+        }
+        res.ok().and_then(|v| v.z().ok()).unwrap_or(false)
+    }
+
+    fn execute_android_termux_launch(
+        jvm: &JavaVM,
+        activity: &GlobalRef,
+        path: &str,
+        args: &[String],
+        workdir: &str,
+    ) -> Result<(), String> {
+        let mut env = jvm
+            .attach_current_thread()
+            .map_err(|e| format!("JNI attach failed: {e}"))?;
+        let j_path = env.new_string(path).map_err(|e| e.to_string())?;
+        let j_workdir = env.new_string(workdir).map_err(|e| e.to_string())?;
+        let arg_count = i32::try_from(args.len()).unwrap_or(0);
+        let j_args = env
+            .new_object_array(arg_count, "java/lang/String", JObject::null())
+            .map_err(|e| e.to_string())?;
+        for (idx, arg) in args.iter().enumerate() {
+            let j_arg = env.new_string(arg).map_err(|e| e.to_string())?;
+            env.set_object_array_element(&j_args, i32::try_from(idx).unwrap_or(0), j_arg)
+                .map_err(|e| e.to_string())?;
+        }
+        let path_obj = JObject::from(j_path);
+        let args_obj = JObject::from(j_args);
+        let workdir_obj = JObject::from(j_workdir);
+        let res = env.call_method(
+            activity.as_obj(),
+            "launchTermuxCommand",
+            "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            &[
+                JValue::Object(&path_obj),
+                JValue::Object(&args_obj),
+                JValue::Object(&workdir_obj),
+            ],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return Err("Java exception launching Termux RUN_COMMAND".to_owned());
+        }
+        let err_obj = res.map_err(|e| e.to_string())?.l().map_err(|e| e.to_string())?;
+        if err_obj.is_null() {
+            Ok(())
+        } else {
+            let jstr = JString::from(err_obj);
+            let msg = env.get_string(&jstr).map(String::from).unwrap_or_else(|_| "Termux launch failed".to_owned());
+            Err(msg)
+        }
+    }
+
     #[unsafe(no_mangle)]
     #[allow(clippy::too_many_arguments, reason = "JNI signature passes startup paths and screen metrics")]
     pub extern "system" fn Java_com_rokartur_rscode_NativeBridge_nativeInit(
@@ -265,11 +323,23 @@ mod imp {
                 jvm: Arc::clone(&jvm),
                 activity: Arc::clone(&activity_ref),
             }));
+            let jvm_http = Arc::clone(&jvm);
+            let act_http = Arc::clone(&activity_ref);
             exthost::request::set_android_http_handler(Arc::new(
                 move |url, method, headers, body, timeout_ms| {
-                    execute_android_http(&jvm, &activity_ref, url, method, headers, body, timeout_ms)
+                    execute_android_http(&jvm_http, &act_http, url, method, headers, body, timeout_ms)
                 },
             ));
+            let jvm_avail = Arc::clone(&jvm);
+            let act_avail = Arc::clone(&activity_ref);
+            let jvm_launch = Arc::clone(&jvm);
+            let act_launch = Arc::clone(&activity_ref);
+            rscode_app::set_android_termux_bridge(
+                Arc::new(move || execute_android_termux_available(&jvm_avail, &act_avail)),
+                Arc::new(move |path, args, workdir| {
+                    execute_android_termux_launch(&jvm_launch, &act_launch, path, args, workdir)
+                }),
+            );
         }
 
         let app_root = PathBuf::from(get_string(&mut env, &app_root));

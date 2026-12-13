@@ -46,7 +46,11 @@ class MainActivity : AppCompatActivity() {
         const val PREFS_NAME = "rscode_prefs"
         const val KEY_HIDE_OVERLAY = "hide_overlay"
         const val KEY_STORAGE_PROMPTED = "storage_prompted"
+        const val KEY_TERMUX_PROMPTED = "termux_prompted"
         const val REQ_STORAGE_PERMISSION = 1001
+        const val REQ_TERMUX_PERMISSION = 1002
+        const val TERMUX_PACKAGE = "com.termux"
+        const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
         const val MAX_STATUS_LINES = 40
     }
 
@@ -114,6 +118,76 @@ class MainActivity : AppCompatActivity() {
                 ),
                 REQ_STORAGE_PERMISSION,
             )
+        }
+    }
+
+    private fun isTermuxInstalled(): Boolean {
+        return try {
+            packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasTermuxPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            TERMUX_RUN_COMMAND_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isTermuxAvailable(): Boolean {
+        return isTermuxInstalled() && hasTermuxPermission()
+    }
+
+    private fun requestTermuxPermission() {
+        if (!isTermuxInstalled()) {
+            onNativeStatus("Termux (com.termux) is not installed.", true)
+            return
+        }
+        if (hasTermuxPermission()) {
+            onNativeStatus("Termux RUN_COMMAND permission granted. Open a new terminal for Termux bash.", false)
+            return
+        }
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(TERMUX_RUN_COMMAND_PERMISSION),
+            REQ_TERMUX_PERMISSION,
+        )
+    }
+
+    /**
+     * Launches a background command inside Termux using the official `com.termux.RUN_COMMAND` API.
+     * Returns `null` on success or an error message if Termux/permission is unavailable.
+     */
+    fun launchTermuxCommand(path: String, args: Array<String>, workdir: String): String? {
+        if (!isTermuxInstalled()) {
+            return "Termux (com.termux) is not installed"
+        }
+        if (!hasTermuxPermission()) {
+            return "Missing com.termux.permission.RUN_COMMAND (tap DBG -> Termux to grant)"
+        }
+        return try {
+            val intent = Intent().apply {
+                setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
+                action = "com.termux.RUN_COMMAND"
+                putExtra("com.termux.RUN_COMMAND_PATH", path)
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
+                if (workdir.isNotEmpty()) {
+                    putExtra("com.termux.RUN_COMMAND_WORKDIR", workdir)
+                }
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            null
+        } catch (t: Throwable) {
+            "${t.javaClass.simpleName}: ${t.message ?: "failed to start Termux RunCommandService"}"
         }
     }
 
@@ -221,6 +295,7 @@ class MainActivity : AppCompatActivity() {
         }
         addBarButton(makeOverlayButton("Run Tests", Color.rgb(0x1F, 0x6F, 0xEB)) { runFeatureTests() })
         addBarButton(makeOverlayButton("Storage", Color.rgb(0x2E, 0x7D, 0x32)) { requestStoragePermission() })
+        addBarButton(makeOverlayButton("Termux", Color.rgb(0x00, 0x79, 0x6B)) { requestTermuxPermission() })
         addBarButton(makeOverlayButton("Copy", Color.rgb(0x45, 0x45, 0x52)) {
             writeClipboardText(statusOverlay.text.toString())
             onNativeStatus("Copied diagnostic log to clipboard", false)
@@ -352,6 +427,9 @@ class MainActivity : AppCompatActivity() {
         if (!storageReady && !prefs().getBoolean(KEY_STORAGE_PROMPTED, false)) {
             prefs().edit().putBoolean(KEY_STORAGE_PROMPTED, true).apply()
             requestStoragePermission()
+        } else if (isTermuxInstalled() && !hasTermuxPermission() && !prefs().getBoolean(KEY_TERMUX_PROMPTED, false)) {
+            prefs().edit().putBoolean(KEY_TERMUX_PROMPTED, true).apply()
+            requestTermuxPermission()
         }
     }
 

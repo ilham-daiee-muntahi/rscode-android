@@ -9,6 +9,8 @@ mod action_list;
 mod android_tester;
 #[cfg(target_os = "android")]
 pub use android_tester::{TestReportSummary, run_android_feature_tests};
+#[cfg(target_os = "android")]
+pub use terminal::pty::set_android_termux_bridge;
 mod app_icon;
 mod accessibility_signals;
 mod anything_quick_access;

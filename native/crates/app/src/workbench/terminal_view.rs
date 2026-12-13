@@ -779,8 +779,41 @@ impl Workbench {
             let wsl = if self.setting("terminal.integrated.useWslProfiles") == false { Vec::new() } else { profiles::wsl_distros() };
             return profiles::detect_windows(&configured, &std::env::vars().collect(), &wsl);
         }
-        let shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-        profiles::detect(&configured, &shells, std::env::var("PATH").ok().as_deref())
+        #[cfg(target_os = "android")]
+        {
+            let _ = configured;
+            let mut list = Vec::new();
+            if crate::terminal::pty::is_android_termux_available() {
+                list.push(Profile {
+                    name: "Termux".into(),
+                    path: PathBuf::from(crate::terminal::pty::TERMUX_BASH),
+                    args: vec!["-l".into()],
+                    env: HashMap::new(),
+                    icon: Some("terminal-bash".into()),
+                    color: None,
+                    override_name: false,
+                    auto_detected: true,
+                    is_from_path: false,
+                });
+            }
+            list.push(Profile {
+                name: "Android sh".into(),
+                path: PathBuf::from("/system/bin/sh"),
+                args: Vec::new(),
+                env: HashMap::new(),
+                icon: Some("terminal".into()),
+                color: None,
+                override_name: false,
+                auto_detected: true,
+                is_from_path: false,
+            });
+            return list;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+            profiles::detect(&configured, &shells, std::env::var("PATH").ok().as_deref())
+        }
     }
 
     /// terminalProfileService.ts `contributedProfiles`: `contributes.terminal.profiles` with a string icon or none
