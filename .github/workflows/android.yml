@@ -55,6 +55,12 @@ jobs:
           toolchain: "1.100.0"
           targets: aarch64-linux-android
 
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native -> target
+
       - name: Install Zig 0.17.1
         run: |
           curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz

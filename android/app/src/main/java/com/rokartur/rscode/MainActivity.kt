@@ -238,11 +238,15 @@ class MainActivity : AppCompatActivity() {
     private fun copyAssetTree(assetPath: String, dest: File) {
         val children = assets.list(assetPath)
         if (children.isNullOrEmpty()) {
-            dest.parentFile?.mkdirs()
-            assets.open(assetPath).use { input ->
-                dest.outputStream().use { output ->
-                    input.copyTo(output)
+            try {
+                assets.open(assetPath).use { input ->
+                    dest.parentFile?.mkdirs()
+                    dest.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
+            } catch (_: java.io.FileNotFoundException) {
+                dest.mkdirs()
             }
             return
         }

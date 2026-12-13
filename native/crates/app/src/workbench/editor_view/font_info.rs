@@ -109,6 +109,8 @@ pub(in crate::workbench) fn bare_font_info(family: &'static str, weight: FontWei
 /// names (rscode#269). Chromium's own: fontconfig's `monospace` on Linux, Consolas on Windows.
 const MONOSPACE_FAMILIES: &[&str] = if cfg!(target_os = "linux") {
     LINUX_MONOSPACE_FAMILIES
+} else if cfg!(target_os = "android") {
+    &["Droid Sans Mono", "Roboto Mono", "Noto Sans Mono", "Cutive Mono"]
 } else if cfg!(target_os = "windows") {
     &["Consolas", "Courier New"]
 } else {

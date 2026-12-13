@@ -7,6 +7,7 @@ internal object NativeBridge {
         System.loadLibrary("rscode_android")
     }
 
+    @JvmStatic
     external fun nativeInit(
         activity: MainActivity,
         appRoot: String,
@@ -20,11 +21,16 @@ internal object NativeBridge {
         darkMode: Boolean,
     )
 
+    @JvmStatic
     external fun nativeSurfaceCreated(surface: Surface, widthPx: Int, heightPx: Int, density: Float)
+    @JvmStatic
     external fun nativeSurfaceChanged(widthPx: Int, heightPx: Int, density: Float)
+    @JvmStatic
     external fun nativeSurfaceDestroyed()
+    @JvmStatic
     external fun nativeVsyncFrame()
 
+    @JvmStatic
     external fun nativeTouchEvent(
         action: Int,
         pointerId: Int,
@@ -35,6 +41,7 @@ internal object NativeBridge {
         metaState: Int,
     )
 
+    @JvmStatic
     external fun nativeScrollEvent(
         xPx: Float,
         yPx: Float,
@@ -43,6 +50,7 @@ internal object NativeBridge {
         metaState: Int,
     )
 
+    @JvmStatic
     external fun nativeKeyEvent(
         down: Boolean,
         keyCode: Int,
@@ -51,11 +59,16 @@ internal object NativeBridge {
         repeatCount: Int,
     )
 
+    @JvmStatic
     external fun nativeImeCommitText(text: String)
+    @JvmStatic
     external fun nativeImeSetComposingText(text: String)
+    @JvmStatic
     external fun nativeImeFinishComposing()
+    @JvmStatic
     external fun nativeImeDeleteSurrounding(before: Int, after: Int)
 
+    @JvmStatic
     external fun nativeInsetsChanged(
         topPx: Float,
         rightPx: Float,
@@ -64,8 +77,12 @@ internal object NativeBridge {
         imeBottomPx: Float,
     )
 
+    @JvmStatic
     external fun nativeAppearanceChanged(darkMode: Boolean)
+    @JvmStatic
     external fun nativeLifecycleChanged(phase: Int)
+    @JvmStatic
     external fun nativeMemoryWarning()
+    @JvmStatic
     external fun nativeBackPressed()
 }

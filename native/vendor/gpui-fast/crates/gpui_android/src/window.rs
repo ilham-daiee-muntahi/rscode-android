@@ -56,8 +56,13 @@ impl HasDisplayHandle for AndroidRawWindow {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct CallbackSlot<T>(RefCell<Option<T>>);
+
+impl<T> Default for CallbackSlot<T> {
+    fn default() -> Self {
+        Self(RefCell::new(None))
+    }
+}
 
 impl<T> CallbackSlot<T> {
     pub fn set(&self, callback: T) {
@@ -511,8 +516,8 @@ impl AndroidWindowInner {
                     if touch.active_pointer != Some(event.pointer_id) {
                         Pending::None
                     } else if !touch.scrolling {
-                        let dx = (pos.x - touch.down_pos.x).0;
-                        let dy = (pos.y - touch.down_pos.y).0;
+                        let dx = f32::from(pos.x - touch.down_pos.x);
+                        let dy = f32::from(pos.y - touch.down_pos.y);
                         if dx * dx + dy * dy >= TOUCH_SLOP_DP * TOUCH_SLOP_DP {
                             touch.scrolling = true;
                             touch.fling_origin = touch.down_pos;
@@ -534,8 +539,8 @@ impl AndroidWindowInner {
                             .max(0.004);
                         let frame_scale = 0.016 / dt_ms;
                         touch.velocity = point(
-                            touch.velocity.x * 0.4 + delta.x.0 * frame_scale * 0.6,
-                            touch.velocity.y * 0.4 + delta.y.0 * frame_scale * 0.6,
+                            touch.velocity.x * 0.4 + f32::from(delta.x) * frame_scale * 0.6,
+                            touch.velocity.y * 0.4 + f32::from(delta.y) * frame_scale * 0.6,
                         );
                         touch.last_pos = pos;
                         touch.last_move_time = now;
@@ -565,8 +570,8 @@ impl AndroidWindowInner {
                         } else {
                             let is_double = touch.last_tap_time.is_some_and(|t| {
                                 now.duration_since(t).as_millis() <= DOUBLE_TAP_MS
-                                    && (pos.x - touch.last_tap_pos.x).0.abs() <= DOUBLE_TAP_SLOP_DP
-                                    && (pos.y - touch.last_tap_pos.y).0.abs() <= DOUBLE_TAP_SLOP_DP
+                                    && f32::from(pos.x - touch.last_tap_pos.x).abs() <= DOUBLE_TAP_SLOP_DP
+                                    && f32::from(pos.y - touch.last_tap_pos.y).abs() <= DOUBLE_TAP_SLOP_DP
                             });
                             touch.tap_count = if is_double {
                                 touch.tap_count + 1
