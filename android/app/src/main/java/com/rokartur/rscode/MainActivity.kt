@@ -497,7 +497,7 @@ class MainActivity : AppCompatActivity() {
         body: ByteArray?,
         timeoutMs: Int,
     ): ByteArray {
-        return try {
+        try {
             var currentUrl = URL(url)
             var currentMethod = method
             var currentBody = body
@@ -572,7 +572,7 @@ class MainActivity : AppCompatActivity() {
                 return packHttpResult(status, responseBytes)
             }
         } catch (t: Throwable) {
-            packHttpError("${t.javaClass.simpleName}: ${t.message ?: "unknown error"}")
+            return packHttpError("${t.javaClass.simpleName}: ${t.message ?: "unknown error"}")
         }
     }
 
