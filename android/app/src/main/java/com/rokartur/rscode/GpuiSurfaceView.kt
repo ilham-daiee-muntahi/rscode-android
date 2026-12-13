@@ -19,13 +19,15 @@ internal class GpuiSurfaceView(context: Context) : SurfaceView(context), Surface
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        val density = resources.displayMetrics.density
+        val metrics = resources.displayMetrics
         val frame = holder.surfaceFrame
+        val w = frame.width().takeIf { it > 0 } ?: width.takeIf { it > 0 } ?: metrics.widthPixels
+        val h = frame.height().takeIf { it > 0 } ?: height.takeIf { it > 0 } ?: metrics.heightPixels
         NativeBridge.nativeSurfaceCreated(
             holder.surface,
-            frame.width().coerceAtLeast(1),
-            frame.height().coerceAtLeast(1),
-            density,
+            w.coerceAtLeast(1),
+            h.coerceAtLeast(1),
+            metrics.density,
         )
     }
 

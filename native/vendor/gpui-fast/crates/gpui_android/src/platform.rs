@@ -312,9 +312,26 @@ impl Platform for AndroidPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        on_finish_launching();
-
         let mut host_events = Vec::new();
+        while self.pending_surface.borrow().is_none() && !self.quit_requested.get() {
+            host::drain_events(&mut host_events);
+            for event in host_events.drain(..) {
+                self.handle_host_event(event);
+                if self.quit_requested.get() {
+                    break;
+                }
+            }
+            if self.pending_surface.borrow().is_some() || self.quit_requested.get() {
+                break;
+            }
+            host::wait_for_event_or_wakeup(|| !self.main_receiver.borrow().is_empty());
+            self.drain_main_runnables();
+        }
+
+        if !self.quit_requested.get() {
+            on_finish_launching();
+        }
+
         while !self.quit_requested.get() {
             host::drain_events(&mut host_events);
             for event in host_events.drain(..) {

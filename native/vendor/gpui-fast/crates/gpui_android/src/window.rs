@@ -308,6 +308,10 @@ impl AndroidWindowInner {
         } else {
             match WgpuRenderer::new(self.gpu_context.clone(), &raw, config, None) {
                 Ok(renderer) => {
+                    log::info!(
+                        "WgpuRenderer initialized on Android: {:?} ({width_px}x{height_px} @ {scale}x)",
+                        renderer.gpu_specs()
+                    );
                     *renderer_guard = Some(renderer);
                 }
                 Err(error) => {
@@ -957,6 +961,9 @@ impl PlatformWindow for AndroidWindow {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.inner.on_request_frame.set(callback);
+        if self.inner.renderer.borrow().is_some() {
+            self.inner.request_host_frame();
+        }
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
@@ -1017,6 +1024,7 @@ impl PlatformWindow for AndroidWindow {
         if let Some(renderer) = self.inner.renderer.borrow().as_ref() {
             return renderer.sprite_atlas().clone();
         }
+        log::warn!("AndroidWindow::sprite_atlas() falling back to HeadlessAtlas — renderer not initialized yet");
         self.inner.fallback_atlas.clone()
     }
 

@@ -70,11 +70,17 @@ pub(crate) fn build_android_text_system() -> Arc<dyn PlatformTextSystem> {
         }
     }
 
+    let loaded_count = loaded_fonts.len();
     if !loaded_fonts.is_empty()
         && let Err(error) = text_system.add_fonts(loaded_fonts)
     {
         log::warn!("failed to register Android system fonts: {error:#}");
     }
+    log::info!(
+        "Android text system loaded {} font files ({} families)",
+        loaded_count,
+        text_system.all_font_names().len()
+    );
 
     Arc::new(text_system)
 }

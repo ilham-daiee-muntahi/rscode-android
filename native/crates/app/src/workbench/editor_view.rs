@@ -59,6 +59,9 @@ use crate::workbench::editor_options::{COLUMN_SELECTION, CURSOR_STYLE, DOUBLE_CL
 
 /// The editor font when neither `editor.fontFamily` nor the platform's monospace families name an installed family
 /// (`font_info.rs` `first_installed`), and of the widgets that do not read it yet.
+#[cfg(target_os = "android")]
+pub(super) const EDITOR_FONT: &str = "Droid Sans Mono";
+#[cfg(not(target_os = "android"))]
 pub(super) const EDITOR_FONT: &str = "Menlo";
 /// lineDecorationsWidth 10 plus 16 for the folding controls (editorOptions.ts layout).
 const DECORATIONS_WIDTH: f32 = 26.;
