@@ -138,8 +138,8 @@ fn os_locale() -> String {
     languages.firstObject().map_or_else(|| "en".to_owned(), |language| language.to_string())
 }
 
-/// Chromium's locale on Linux: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set, `C` and `POSIX` as en-US.
-#[cfg(target_os = "linux")]
+/// Chromium's locale on Linux/Android: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set, `C` and `POSIX` as en-US.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn os_locale() -> String {
     let variable = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()));
     let locale = variable.as_deref().unwrap_or("C").split(['.', '@']).next().unwrap_or_default();

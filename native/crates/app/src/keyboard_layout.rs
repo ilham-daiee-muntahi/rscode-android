@@ -4,6 +4,10 @@
 
 use serde_json::{Value, json};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::{current_key_event, current_layout_info, current_raw_mapping};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

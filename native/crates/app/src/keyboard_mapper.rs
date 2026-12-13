@@ -155,7 +155,12 @@ pub fn for_layout(layout_info: &Value, raw_mapping: &Value, dispatch_key_code: b
     Some(KeyboardMapper::new(is_us_standard(layout_info), raw_mapping, map_alt_gr_to_ctrl_alt))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
+fn is_us_standard(_layout_info: &Value) -> bool {
+    true
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn is_us_standard(layout_info: &Value) -> bool {
     layout_info["id"] == "com.apple.keylayout.US"
 }

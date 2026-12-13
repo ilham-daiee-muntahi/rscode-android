@@ -6,6 +6,12 @@ use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Value, json};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android::{Assertion, create_assertion, release_assertion, screen_locked};
+#[cfg(target_os = "android")]
+pub use android::{animations_disabled, on_battery_power, system_idle_time, thermal_state, watch, watch_accessibility_display};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

@@ -35,6 +35,7 @@ tree-sitter = { version = "0.27.2", features = ["wasm"] }
 wasmtime = { version = "48.0.8", default-features = false }
 # GPUI from gpui-fast, a Zed GPUI fork with Retained Mode (port/notes.md "GPUI on gpui-fast"); each crate used is Apache-2.0 (port/tools/check-licenses).
 gpui = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
+gpui_android = { path = "vendor/gpui-fast/crates/gpui_android" }
 gpui_platform = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
 # Benchmarks: Criterion with gpui-fast's metrics (.agents/skills/gpui-bench), never with a test-support feature.
 bench_metrics = { git = "https://github.com/longbridge/gpui-fast", rev = "f0a91cf952678e4d205da1ec189b6d134e975bcd" }
@@ -45,6 +46,7 @@ criterion = "0.8.2"
 gpui = { path = "vendor/gpui-fast/crates/gpui" }
 gpui_apple = { path = "vendor/gpui-fast/crates/gpui_apple" }
 gpui_linux = { path = "vendor/gpui-fast/crates/gpui_linux" }
+gpui_platform = { path = "vendor/gpui-fast/crates/gpui_platform" }
 gpui_windows = { path = "vendor/gpui-fast/crates/gpui_windows" }
 
 # onig 6.5.3 with a search or match error read as no match, where the crate panics (vendor/README.md).

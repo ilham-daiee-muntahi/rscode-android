@@ -7,6 +7,10 @@ use config::policy::{PolicyValues, policy_configurations};
 use config::registry::Registry;
 use serde_json::Value;
 
+#[cfg(target_os = "android")]
+pub const WATCHED_PATH: &str = "";
+#[cfg(target_os = "android")]
+pub fn watch_policy_changes(_path: &str, _on_change: impl Fn() + Send + 'static) {}
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -26,8 +30,15 @@ pub const BUNDLE_IDENTIFIER: &str = "com.rokartur.rscode";
 /// `createWatcher(productName, policyDefinitions)`'s first update: the value of every policy the registry
 /// defines, read as the type `PolicyConfiguration.toPolicyDefinitionType` gives its setting.
 /// filePolicyService.ts on Linux reads any JSON value under a defined policy name: no bundle id, no type check.
-#[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(unused_variables, reason = "only macOS reads the application's bundle id"))]
+#[cfg_attr(any(target_os = "linux", target_os = "windows", target_os = "android"), allow(unused_variables, reason = "only macOS reads the application's bundle id"))]
 pub fn read_native_policies(registry: &Registry, application: &str) -> PolicyValues {
+    #[cfg(target_os = "android")]
+    {
+        let _ = registry;
+        PolicyValues::new()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     #[cfg(target_os = "linux")]
     let file = linux::read_policy_file(std::path::Path::new(WATCHED_PATH));
     let mut values = PolicyValues::new();
@@ -46,6 +57,7 @@ pub fn read_native_policies(registry: &Registry, application: &str) -> PolicyVal
         }
     }
     values
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -552,12 +552,15 @@ pub(crate) fn screen_reader_running() -> bool {
 }
 
 /// Chromium on Windows: `SPI_GETSCREENREADER`, which Narrator, NVDA and JAWS set while they run.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 pub(crate) fn screen_reader_running() -> bool {
-    crate::power::screen_reader()
+    #[cfg(target_os = "windows")]
+    return crate::power::screen_reader();
+    #[cfg(target_os = "android")]
+    return false;
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 pub(crate) fn watch_assistive_apps(_cx: &mut gpui::App) {}
 
 #[cfg(target_os = "linux")]

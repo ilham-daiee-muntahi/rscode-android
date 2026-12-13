@@ -481,28 +481,31 @@ pub(super) use crate::win32::is_always_on_top;
 #[cfg(target_os = "windows")]
 use crate::win32::set_always_on_top;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 thread_local! {
     /// The windows set always on top: Chromium's X11 and Wayland windows keep the z-order level they were given and
     /// report that one, Wayland having no protocol to apply it.
     static ALWAYS_ON_TOP: std::cell::RefCell<std::collections::HashSet<gpui::WindowId>> = Default::default();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn is_always_on_top(window: &Window) -> bool {
     ALWAYS_ON_TOP.with_borrow(|windows| windows.contains(&window.window_handle().window_id()))
 }
 
 /// Chromium's X11Window `SetZOrderLevel`: the `_NET_WM_STATE_ABOVE` state through the window manager.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn set_always_on_top(window: &Window, on_top: bool) {
     ALWAYS_ON_TOP.with_borrow_mut(|windows| match on_top {
         true => windows.insert(window.window_handle().window_id()),
         false => windows.remove(&window.window_handle().window_id()),
     });
-    let Some(xid) = crate::x11::window_xid(window) else { return };
-    if let Err(error) = crate::x11::set_wm_state(xid, "_NET_WM_STATE_ABOVE", on_top) {
-        eprintln!("[window] always on top: {error}");
+    #[cfg(target_os = "linux")]
+    {
+        let Some(xid) = crate::x11::window_xid(window) else { return };
+        if let Err(error) = crate::x11::set_wm_state(xid, "_NET_WM_STATE_ABOVE", on_top) {
+            eprintln!("[window] always on top: {error}");
+        }
     }
 }
 

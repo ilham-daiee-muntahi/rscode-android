@@ -67,7 +67,7 @@ fn shell_script(app_root: &Path) -> PathBuf {
 }
 
 /// package-linux writes `bin/<applicationName>` beside `resources/app`, as VS Code's Linux archive.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn shell_script(app_root: &Path) -> PathBuf {
     app_root.ancestors().nth(2).unwrap_or(app_root).join("bin").join(application_name())
 }

@@ -13,6 +13,12 @@ use sha2::{Digest, Sha256};
 
 use crate::theme::{Theme, ThemeKind};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android::Native;
+#[cfg(target_os = "android")]
+pub use android::{ClipView, Retained, View, place, supported};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

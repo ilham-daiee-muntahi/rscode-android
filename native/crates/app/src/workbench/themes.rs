@@ -41,9 +41,8 @@ pub fn host_color_scheme(_cx: &gpui::App) -> HostColorScheme {
     HostColorScheme { dark: style.is_some_and(|style| style.to_string() == "Dark"), high_contrast }
 }
 
-/// Electron on Linux: dark from the xdg-desktop-portal `color-scheme`, which GPUI reads and watches;
-/// `shouldUseHighContrastColors` is macOS and Windows only, so never high contrast.
-#[cfg(target_os = "linux")]
+/// Electron on Linux/Android: dark from the system appearance, which GPUI reads and watches.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn host_color_scheme(cx: &gpui::App) -> HostColorScheme {
     let dark = matches!(cx.window_appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
     HostColorScheme { dark, high_contrast: false }

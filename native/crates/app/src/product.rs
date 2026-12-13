@@ -11,7 +11,7 @@ use serde_json::Value;
 /// resources/app beside the binary in the Linux and Windows folders (package-linux, package-windows), as VS Code's builds.
 #[cfg(target_os = "macos")]
 pub const BUNDLED_APP: &str = "Contents/Resources/app";
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 pub const BUNDLED_APP: &str = "resources/app";
 
 /// Whether `app_root` is a packaged app's, not the VS Code tree a checkout run reads.

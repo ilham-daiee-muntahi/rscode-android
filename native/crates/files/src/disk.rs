@@ -173,7 +173,7 @@ fn symlink(link: &Path, _source: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-const O_NONBLOCK: i32 = if cfg!(target_os = "linux") { 0o4000 } else { 0x4 };
+const O_NONBLOCK: i32 = if cfg!(any(target_os = "linux", target_os = "android")) { 0o4000 } else { 0x4 };
 
 /// diskFileSystemProvider.ts `openFileForRead` and `NamedPipe.readAll`: opened non-blocking, so a pipe without a writer
 /// does not block the open; a read with the writer open but no data yet is waited on (10ms, doubling to 100ms) until
@@ -249,7 +249,8 @@ fn symlink(link: &Path, source: &Path, target: &Path) -> std::io::Result<()> {
 
 impl FileSystem for Disk {
     fn capabilities(&mut self, scheme: &str) -> Option<u32> {
-        (scheme == "file").then_some(CAPABILITIES)
+        let caps = if cfg!(target_os = "android") { CAPABILITIES & !crate::TRASH } else { CAPABILITIES };
+        (scheme == "file").then_some(caps)
     }
 
     fn stat(&mut self, resource: &Resource) -> Result<Stat> {
@@ -306,6 +307,7 @@ impl FileSystem for Disk {
     /// on Linux the freedesktop.org trash, as GIO's `g_file_trash` that Electron calls there).
     fn delete(&mut self, resource: &Resource, recursive: bool, use_trash: bool) -> Result<()> {
         let target = &path(resource)?;
+        #[cfg(not(target_os = "android"))]
         if use_trash {
             #[cfg_attr(not(target_os = "macos"), allow(unused_mut, reason = "only macOS sets a delete method"))]
             let mut context = trash::TrashContext::default();
@@ -313,6 +315,8 @@ impl FileSystem for Disk {
             trash::macos::TrashContextExtMacos::set_delete_method(&mut context, trash::macos::DeleteMethod::NsFileManager);
             return context.delete(target).map_err(|err| provider_error(UNKNOWN, err.to_string()));
         }
+        #[cfg(target_os = "android")]
+        let _ = use_trash;
         let is_dir = std::fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir());
         let removed = match (is_dir, recursive) {
             (true, true) => std::fs::remove_dir_all(target),
@@ -349,7 +353,7 @@ impl crate::operations::WorkingCopyFiles for Disk {
     fn did_run(&mut self, _: crate::operations::FileOperation, _: &[crate::operations::SourceTarget]) {}
 
     fn enable_trash(&mut self) -> bool {
-        true
+        !cfg!(target_os = "android")
     }
 
     fn empty_file(&mut self, _: &Resource) -> Vec<u8> {

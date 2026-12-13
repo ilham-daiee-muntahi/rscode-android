@@ -16,6 +16,8 @@ serde.workspace = true
 serde_json.workspace = true
 # FSEvents on macOS, as upstream's @parcel/watcher.
 notify = "9"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 # NSFileManager trashItemAtURL, as Electron's shell.trashItem.
 trash = "5"
 

@@ -15,5 +15,5 @@ serde.workspace = true
 serde_json.workspace = true
 
 # Windows ships no SQLite library to link; upstream's @vscode/sqlite3 builds its own copy there too.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "android"))'.dependencies]
 rusqlite = { version = "0.37", features = ["bundled"] }

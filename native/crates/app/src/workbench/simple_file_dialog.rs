@@ -79,7 +79,7 @@ pub struct SimpleFileDialogPrompt {
 impl Workbench {
     /// fileDialogService.ts `shouldUseSimplified`: only `file` paths reach the dialogs, so the setting decides.
     pub(super) fn uses_simple_file_dialog(&self) -> bool {
-        self.setting("files.simpleDialog.enable") == true
+        cfg!(target_os = "android") || self.setting("files.simpleDialog.enable") == true
     }
 
     /// `showOpenDialog` (`save` false) and `showSaveDialog` of the simple dialog: the picked paths, none when hidden.

@@ -11,13 +11,13 @@ use super::{Request, Response, SessionProxy};
 
 /// proxy-agent asks only when neither `http.proxy` nor the proxy variables name a proxy, the sources of the session
 /// proxy and of Chromium's Linux system proxy outside GNOME and KDE.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn resolve_proxy_with(_url: &str, _proxy: Option<&SessionProxy>) -> Option<String> {
     Some("DIRECT".to_owned())
 }
 
 // shortcut: no GSS-API binding on Linux, so proxies that need Kerberos fail; link libgssapi_krb5 as macos.rs links GSS.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn lookup_kerberos_authorization(_spn: &str) -> anyhow::Result<String> {
     bail!("Kerberos is not available on Linux")
 }

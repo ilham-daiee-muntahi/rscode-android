@@ -212,6 +212,10 @@ fn run_extension_host(
     let host = match launch.process {
         HostProcess::Runtime(runtime) => {
             let entry = exthost_entry(&app_root);
+            #[cfg(target_os = "android")]
+            if !entry.is_file() {
+                return Ok(());
+            }
             let (runtime, extra_args) = match host_debug.port {
                 Some(port) => (Runtime::Node, host_debug.node_args(port)),
                 None => (runtime, Vec::new()),

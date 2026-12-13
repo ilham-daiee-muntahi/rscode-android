@@ -102,6 +102,7 @@ pub fn volume_percent(setting: &Value) -> f64 {
 /// `AccessibilitySignalService.playSound`: one NSSound per file, kept and replayed from the start as the service
 /// keeps its `HTMLAudioElement`s.
 pub struct SoundPlayer {
+    #[cfg_attr(target_os = "android", allow(dead_code, reason = "sound playback is not implemented on Android"))]
     media: PathBuf,
     #[cfg(target_os = "macos")]
     sounds: HashMap<&'static str, Retained<NSSound>>,
@@ -124,6 +125,9 @@ impl SoundPlayer {
             opened: std::collections::HashSet::new(),
         }
     }
+
+    #[cfg(target_os = "android")]
+    pub fn play(&mut self, _file_name: &'static str, _volume_percent: f64) {}
 
     #[cfg(target_os = "linux")]
     pub fn play(&mut self, file_name: &'static str, volume_percent: f64) {

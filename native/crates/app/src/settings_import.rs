@@ -27,7 +27,7 @@ pub fn sources(home: &Path) -> Vec<Source> {
     #[cfg(target_os = "macos")]
     let support = home.join("Library/Application Support");
     // shortcut: ignores XDG_CONFIG_HOME, read it when a user moves ~/.config.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     let support = home.join(".config");
     // %APPDATA% is FOLDERID_RoamingAppData, moved folder included, set at logon.
     #[cfg(target_os = "windows")]

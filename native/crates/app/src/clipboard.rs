@@ -156,6 +156,40 @@ mod pasteboard {
 
 /// Chromium's Windows clipboard: each format is the clipboard format registered under its name, through GPUI's
 /// clipboard. The find text is macOS-only upstream.
+#[cfg(all(not(test), target_os = "android"))]
+mod pasteboard {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    use gpui::App;
+
+    static DATA: LazyLock<Mutex<HashMap<String, Vec<u8>>>> = LazyLock::new(Default::default);
+
+    pub fn write_data(format: &str, data: &[u8], _cx: &App) {
+        let mut map = DATA.lock().unwrap();
+        map.clear();
+        map.insert(format.to_owned(), data.to_vec());
+    }
+
+    pub fn add_data(format: &str, data: &[u8], _cx: &App) {
+        DATA.lock().unwrap().insert(format.to_owned(), data.to_vec());
+    }
+
+    pub fn read_data(format: &str, _cx: &App) -> Option<Vec<u8>> {
+        DATA.lock().unwrap().get(format).cloned()
+    }
+
+    pub fn has(format: &str, _cx: &App) -> bool {
+        DATA.lock().unwrap().contains_key(format)
+    }
+
+    pub fn read_find_text() -> String {
+        String::new()
+    }
+
+    pub fn write_find_text(_text: &str) {}
+}
+
 #[cfg(all(not(test), target_os = "windows"))]
 mod pasteboard {
     use gpui::App;

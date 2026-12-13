@@ -351,7 +351,7 @@ pub fn machine() -> Machine {
 
 /// The running machine, as Node's `os` reports it on Linux: libuv linux.c reads `/proc/cpuinfo`, `/proc/meminfo`
 /// (`MemAvailable` is the free memory) and cpufreq's `scaling_cur_freq`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn machine() -> Machine {
     let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
     let cpuinfo = read("/proc/cpuinfo");
@@ -400,13 +400,13 @@ pub fn machine() -> Machine {
 }
 
 /// The value of the first `key: value` line of a `/proc` file.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn proc_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.trim() == key).map(|(_, value)| value.trim()))
 }
 
 /// A `/proc/meminfo` entry (`MemTotal:  16314764 kB`) in bytes.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn proc_kilobytes(meminfo: &str, key: &str) -> f64 {
     proc_field(meminfo, key).and_then(|value| value.trim_end_matches("kB").trim().parse::<f64>().ok()).map_or(0., |kilobytes| kilobytes * 1024.)
 }
@@ -421,12 +421,20 @@ fn load_average() -> [f64; 3] {
     [0.; 3]
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn load_average() -> [f64; 3] {
     let mut load_average = [0f64; 3];
     // SAFETY: getloadavg writes at most the 3 elements it is given.
     unsafe { libc::getloadavg(load_average.as_mut_ptr(), 3) };
     load_average
+}
+
+#[cfg(target_os = "android")]
+fn load_average() -> [f64; 3] {
+    let text = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+    let mut parts = text.split_whitespace();
+    let mut parse = || parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    [parse(), parse(), parse()]
 }
 
 /// base/node/id.ts `virtualMachineHint`: the share of external interface addresses whose MAC has a VM vendor prefix.
@@ -481,7 +489,7 @@ fn network_interfaces() -> Vec<(String, bool)> {
     addresses
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn network_interfaces() -> Vec<(String, bool)> {
     let mut macs: HashMap<String, String> = HashMap::new();
     let mut addresses: Vec<(String, bool)> = Vec::new();
@@ -525,6 +533,11 @@ fn network_interfaces() -> Vec<(String, bool)> {
         libc::freeifaddrs(list);
     }
     addresses.into_iter().map(|(name, internal)| (macs.get(&name).cloned().unwrap_or_else(|| "00:00:00:00:00:00".into()), internal)).collect()
+}
+
+#[cfg(target_os = "android")]
+fn network_interfaces() -> Vec<(String, bool)> {
+    Vec::new()
 }
 
 /// The second instance's `--status`: the running instance's facts printed as a report; without one, the warning.

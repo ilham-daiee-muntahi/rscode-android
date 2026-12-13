@@ -305,7 +305,7 @@ impl ProcessExplorer {
         let pid = std::process::id();
         #[cfg(target_os = "macos")]
         let total_memory = NSProcessInfo::processInfo().physicalMemory() as f64;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         // SAFETY: sysconf takes a name constant; no pointers pass.
         let total_memory = unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) as f64 * libc::sysconf(libc::_SC_PAGESIZE) as f64 };
         // ps::list_processes reads each process's working set in bytes on Windows.

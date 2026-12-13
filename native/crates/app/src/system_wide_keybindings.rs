@@ -10,6 +10,10 @@ use serde_json::Value;
 
 use crate::keybindings::{self, Chord, Item};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::HotKeys;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

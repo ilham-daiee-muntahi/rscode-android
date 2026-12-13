@@ -23,6 +23,8 @@ use futures::executor::block_on;
 use oo7::Error as KeychainError;
 #[cfg(target_os = "windows")]
 use std::io::Error as KeychainError;
+#[cfg(target_os = "android")]
+use std::io::Error as KeychainError;
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -65,6 +67,11 @@ impl MainThreadSecretState {
     #[cfg(target_os = "windows")]
     pub fn keychain() -> Result<Self, KeychainError> {
         Ok(MainThreadSecretState { secrets: Secrets::CredentialManager { service: SERVICE.to_owned() } })
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn keychain() -> Result<Self, KeychainError> {
+        Ok(Self::in_memory())
     }
 
     pub fn in_memory() -> Self {
@@ -201,6 +208,14 @@ impl MainThreadSecretState {
         match &self.secrets {
             Secrets::Memory(secrets) => Ok(secrets.keys().cloned().collect()),
             Secrets::CredentialManager { service } => windows::accounts(service),
+        }
+    }
+
+    /// The account of every secret, for `secretStorageService.keys()`.
+    #[cfg(target_os = "android")]
+    fn accounts(&self) -> Result<Vec<String>, KeychainError> {
+        match &self.secrets {
+            Secrets::Memory(secrets) => Ok(secrets.keys().cloned().collect()),
         }
     }
 

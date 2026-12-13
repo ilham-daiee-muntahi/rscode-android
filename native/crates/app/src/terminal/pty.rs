@@ -119,13 +119,13 @@ impl Pty {
     }
 
     /// childProcessMonitor.ts `hasChildProcesses`: the shell has a child process, in the foreground or a background job.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn has_child_processes(&self) -> bool {
         std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", self.pid)).is_ok_and(|children| !children.trim().is_empty())
     }
 
     /// node-pty `process` (pty.cc `pty_getproc` on Linux): the first argument of the foreground process group leader.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn foreground_process(&self) -> Option<String> {
         // SAFETY: the master fd is open while `self` lives.
         let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
@@ -159,7 +159,7 @@ impl Pty {
     }
 
     /// The current directory of the shell (terminalProcess.ts `getCwd`, which reads `/proc/<pid>/cwd` on Linux).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn cwd(&self) -> Option<String> {
         std::fs::read_link(format!("/proc/{}/cwd", self.pid)).ok().map(|path| path.to_string_lossy().into_owned())
     }
@@ -188,7 +188,7 @@ impl Drop for Pty {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     let (mut master, mut slave) = (0, 0);
     let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
@@ -210,6 +210,45 @@ fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
         // SAFETY: both fds are open; F_SETFD takes an integer.
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    Ok((master, slave))
+}
+
+#[cfg(target_os = "android")]
+fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
+    // SAFETY: `posix_openpt` opens `/dev/ptmx` and returns a new master fd or -1 on error.
+    let master_raw = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if master_raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `master_raw` is a newly opened owned fd.
+    let master = unsafe { OwnedFd::from_raw_fd(master_raw) };
+    // SAFETY: `master.as_raw_fd()` is a valid PTY master fd.
+    if unsafe { libc::grantpt(master.as_raw_fd()) } != 0 || unsafe { libc::unlockpt(master.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `master.as_raw_fd()` is an unlocked PTY master fd; `ptsname` returns a static NUL-terminated path.
+    let slave_name = unsafe { libc::ptsname(master.as_raw_fd()) };
+    if slave_name.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `slave_name` is a valid NUL-terminated device path returned by `ptsname`.
+    let slave_raw = unsafe { libc::open(slave_name, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if slave_raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `slave_raw` is a newly opened owned fd.
+    let slave = unsafe { OwnedFd::from_raw_fd(slave_raw) };
+    let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: `master` is open and `size` is a stack struct valid for the ioctl call.
+    unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+    // SAFETY: termios is plain integers/bytes, valid when zeroed.
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `master` is open and `termios` is filled by tcgetattr.
+    if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut termios) } == 0 {
+        termios.c_iflag |= libc::IUTF8;
+        // SAFETY: `master` is open and `termios` was populated by tcgetattr.
+        unsafe { libc::tcsetattr(master.as_raw_fd(), libc::TCSANOW, &termios) };
     }
     Ok((master, slave))
 }

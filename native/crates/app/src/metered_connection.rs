@@ -77,6 +77,9 @@ pub fn watch(updates: UnboundedSender<bool>) {
 /// Chromium on Windows (network_cost_change_notifier_win.cc): `INetworkCostManager`'s machine-wide cost, metered
 /// when it is known and not unrestricted. Sent first, then on every `CostChanged`, on an STA thread of its own that
 /// lives as long as the app.
+#[cfg(target_os = "android")]
+pub fn watch(_updates: UnboundedSender<bool>) {}
+
 #[cfg(target_os = "windows")]
 pub fn watch(updates: UnboundedSender<bool>) {
     std::thread::spawn(move || {

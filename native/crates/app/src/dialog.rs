@@ -81,7 +81,9 @@ pub fn show_message_box_with_checkbox(window: &Window, in_tests: InTests, level:
     let owner = windows::owner(window);
     #[cfg(target_os = "linux")]
     let native_box = x_window.is_some();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    let native_box = false;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let native_box = true;
     // Weak: the task waits on the custom dialog's answer, whose sender the workbench holds while the dialog is open.
     let workbench = crate::workbench::auxiliary_windows::window_workbench(window, cx).map(|workbench| workbench.downgrade());

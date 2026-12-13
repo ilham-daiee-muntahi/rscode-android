@@ -7,3 +7,9 @@
 /node_modules
 /port/results/raw
 /result
+/android/.gradle
+/android/build
+/android/app/build
+/android/app/src/main/jniLibs
+/android/app/src/main/assets
+/android/local.properties

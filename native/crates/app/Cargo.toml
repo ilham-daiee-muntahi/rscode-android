@@ -8,6 +8,10 @@ license.workspace = true
 name = "rscode"
 path = "src/main.rs"
 
+[lib]
+name = "rscode_app"
+path = "src/lib.rs"
+
 [lints]
 workspace = true
 
@@ -30,7 +34,7 @@ ttf-parser = "0.25"
 wuff = "0.2"
 raw-window-handle = "0.6"
 gpui.workspace = true
-gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { workspace = true }
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 serde.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
@@ -102,6 +106,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The zbus gpui_linux's ashpd and oo7 use.

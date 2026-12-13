@@ -1,0 +1,10 @@
+-keep class com.rokartur.rscode.NativeBridge { *; }
+-keep class com.rokartur.rscode.MainActivity {
+    public void showSoftKeyboard();
+    public void hideSoftKeyboard();
+    public java.lang.String readClipboardText();
+    public void writeClipboardText(java.lang.String);
+    public void openUrl(java.lang.String);
+    public void requestFrame();
+    public void finishApp();
+}
