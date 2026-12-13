@@ -4,10 +4,10 @@ use std::rc::Rc;
 
 use gpui::{App, Bounds, Pixels, Window};
 
-use super::Resources;
+use super::{Resources, Webview};
 
 pub type View = ();
-pub type Retained = ();
+pub use std::rc::Rc as Retained;
 
 pub fn supported() -> bool {
     false
@@ -42,3 +42,25 @@ impl Native {
 pub fn place(_view: &View, _window: &mut Window, _bounds: Bounds<Pixels>, _cx: &mut App) {}
 
 pub struct ClipView;
+
+impl ClipView {
+    pub fn hide(&self) {}
+
+    pub fn remove(&self) {}
+
+    pub fn new(_window: &Window, _webview: &Webview) -> Retained<Self> {
+        Rc::new(ClipView)
+    }
+
+    pub fn place(
+        &self,
+        _webview: &View,
+        _window: &mut Window,
+        _bounds: Bounds<Pixels>,
+        _webview_frame: Bounds<Pixels>,
+        _hit_rects: Vec<Bounds<Pixels>>,
+        _hole: Option<Bounds<Pixels>>,
+        _cx: &mut App,
+    ) {
+    }
+}
