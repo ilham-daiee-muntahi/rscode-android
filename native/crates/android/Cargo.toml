@@ -17,4 +17,4 @@ gpui.workspace = true
 gpui_android.workspace = true
 jni = "0.21"
 log = "0.4"
-rscode_app = { path = "../app" }
+rscode_app = { package = "app", path = "../app" }

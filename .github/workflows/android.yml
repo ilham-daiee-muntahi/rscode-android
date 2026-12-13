@@ -96,7 +96,7 @@ jobs:
           export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           export CARGO_PROFILE_RELEASE_DEBUG=false
 
-          cargo build --manifest-path native/Cargo.toml --release --target aarch64-linux-android -p rscode_android
+          (cd native && cargo build --release --target aarch64-linux-android -p rscode_android)
 
           JNILIBS="android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$JNILIBS"
