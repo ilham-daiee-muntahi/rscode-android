@@ -11,7 +11,7 @@ OUT="$ROOT/android/app/src/main/assets/app"
 rm -rf "$OUT"
 mkdir -p "$OUT/extensions" "$OUT/node_modules/@vscode/codicons/src" "$OUT/src/vs/workbench/browser/media"
 
-# 1. Generate merged product.json and copy package.json.
+# 1. Generate merged product.json, copy package.json, and export RSCode feature ledger.
 node -e '
 const fs = require("fs");
 const path = require("path");
@@ -33,6 +33,8 @@ const merged = {
 fs.writeFileSync(path.join(out, "product.json"), JSON.stringify(merged, null, "\t"));
 ' "$ROOT" "$VSCODE_SRC" "$OUT" "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo dev)"
 
+node "$ROOT/port/tools/gen-android-feature-list.mjs" "$OUT/feature-ledger.json"
+
 cp "$VSCODE_SRC/package.json" "$OUT/package.json"
 cp "$VSCODE_SRC/src/vs/workbench/browser/media/code-icon.svg" "$OUT/src/vs/workbench/browser/media/code-icon.svg"
 
@@ -41,7 +43,96 @@ if [[ -d "$VSCODE_SRC/src/vs/editor/common/languages/highlights" ]]; then
   cp -r "$VSCODE_SRC/src/vs/editor/common/languages/highlights/." "$OUT/src/vs/editor/common/languages/highlights/"
 fi
 
-# 2. Copy declarative built-in extensions (themes, icons, grammars, snippets), skipping JS/TS sources and tests.
+# 2. Bundle Extension Host JS (patched for Node.js 18 compatibility on Android nodejs-mobile).
+if [[ -f "$ROOT/out-exthost/bootstrap-exthost.js" ]]; then
+  mkdir -p "$OUT/out-exthost"
+  node -e '
+const fs = require("fs");
+const src = process.argv[1];
+const dst = process.argv[2];
+let code = fs.readFileSync(src, "utf8");
+const shim = `// RSCode Android Node 18 compatibility shim (polyfills ES2023/2024 APIs used by VS Code 1.150.0)
+import { fileURLToPath as __rscode_ftpu } from "node:url";
+import { dirname as __rscode_dn } from "node:path";
+const __rscode_filename = __rscode_ftpu(import.meta.url);
+const __rscode_dirname = __rscode_dn(__rscode_filename);
+if (typeof Promise.withResolvers !== "function") {
+  Promise.withResolvers = function withResolvers() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+}
+if (typeof Object.groupBy !== "function") {
+  Object.groupBy = function groupBy(items, cb) {
+    const out = Object.create(null);
+    let i = 0;
+    for (const item of items) {
+      const k = cb(item, i++);
+      (out[k] ??= []).push(item);
+    }
+    return out;
+  };
+}
+if (typeof Map.groupBy !== "function") {
+  Map.groupBy = function groupBy(items, cb) {
+    const out = new Map();
+    let i = 0;
+    for (const item of items) {
+      const k = cb(item, i++);
+      let list = out.get(k);
+      if (!list) { list = []; out.set(k, list); }
+      list.push(item);
+    }
+    return out;
+  };
+}
+if (!Array.prototype.toSorted) {
+  Object.defineProperty(Array.prototype, "toSorted", { value(cmp) { return [...this].sort(cmp); }, configurable: true, writable: true });
+}
+if (!Array.prototype.toReversed) {
+  Object.defineProperty(Array.prototype, "toReversed", { value() { return [...this].reverse(); }, configurable: true, writable: true });
+}
+if (!Array.prototype.toSpliced) {
+  Object.defineProperty(Array.prototype, "toSpliced", { value(...args) { const a = [...this]; a.splice(...args); return a; }, configurable: true, writable: true });
+}
+if (!Array.prototype.with) {
+  Object.defineProperty(Array.prototype, "with", { value(idx, val) { const a = [...this]; const i = idx < 0 ? a.length + idx : idx; if (i < 0 || i >= a.length) throw new RangeError("Invalid index"); a[i] = val; return a; }, configurable: true, writable: true });
+}
+if (!Array.prototype.findLast) {
+  Object.defineProperty(Array.prototype, "findLast", { value(fn, thisArg) { for (let i = this.length - 1; i >= 0; i--) { if (fn.call(thisArg, this[i], i, this)) return this[i]; } return undefined; }, configurable: true, writable: true });
+}
+if (!Array.prototype.findLastIndex) {
+  Object.defineProperty(Array.prototype, "findLastIndex", { value(fn, thisArg) { for (let i = this.length - 1; i >= 0; i--) { if (fn.call(thisArg, this[i], i, this)) return i; } return -1; }, configurable: true, writable: true });
+}
+if (typeof Set.prototype.union !== "function") {
+  Object.defineProperty(Set.prototype, "union", { value(other) { const s = new Set(this); for (const v of other) s.add(v); return s; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "intersection", { value(other) { const s = new Set(); for (const v of this) if (other.has(v)) s.add(v); return s; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "difference", { value(other) { const s = new Set(this); for (const v of other) s.delete(v); return s; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "symmetricDifference", { value(other) { const s = new Set(this); for (const v of other) { if (s.has(v)) s.delete(v); else s.add(v); } return s; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "isSubsetOf", { value(other) { for (const v of this) if (!other.has(v)) return false; return true; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "isSupersetOf", { value(other) { for (const v of other) if (!this.has(v)) return false; return true; }, configurable: true, writable: true });
+  Object.defineProperty(Set.prototype, "isDisjointFrom", { value(other) { for (const v of this) if (other.has(v)) return false; return true; }, configurable: true, writable: true });
+}
+if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any !== "function") {
+  AbortSignal.any = function any(signals) {
+    const ctrl = new AbortController();
+    for (const s of signals) {
+      if (s.aborted) { ctrl.abort(s.reason); return ctrl.signal; }
+      s.addEventListener("abort", () => ctrl.abort(s.reason), { once: true });
+    }
+    return ctrl.signal;
+  };
+}
+`;
+code = code.replace(/\bimport\.meta\.dirname\b/g, "__rscode_dirname");
+code = code.replace(/\bimport\.meta\.filename\b/g, "__rscode_filename");
+fs.writeFileSync(dst, shim + "\n" + code, "utf8");
+console.log(`Patched bootstrap-exthost.js for Node 18 (${fs.statSync(dst).size} bytes)`);
+' "$ROOT/out-exthost/bootstrap-exthost.js" "$OUT/out-exthost/bootstrap-exthost.js"
+fi
+
+# 3. Copy declarative built-in extensions (themes, icons, grammars, snippets), skipping JS/TS sources and tests.
 SKIPPED_EXTS="^(copilot|github-authentication|microsoft-authentication|prompt-basics|tunnel-forwarding|vscode-api-tests|vscode-colorize-tests|vscode-colorize-perf-tests|vscode-test-resolver)$"
 for ext_dir in "$VSCODE_SRC"/extensions/*; do
   [[ -d "$ext_dir" && -f "$ext_dir/package.json" ]] || continue
@@ -71,7 +162,7 @@ for ext_dir in "$VSCODE_SRC"/extensions/*; do
   )
 done
 
-# 3. Copy port/extensions.
+# 4. Copy port/extensions.
 if [[ -d "$ROOT/port/extensions" ]]; then
   for ext_dir in "$ROOT/port/extensions"/*; do
     [[ -d "$ext_dir" && -f "$ext_dir/package.json" ]] || continue
@@ -80,21 +171,64 @@ if [[ -d "$ROOT/port/extensions" ]]; then
   done
 fi
 
-# 4. Install @vscode/codicons SVG icons + mapping.json.
-CODICONS_VER="$(node -e '
+# 5. Install @vscode/codicons, @vscode/tree-sitter-wasm, and pure-JS extension host runtime packages.
+PKG_SPECS="$(node -e '
 const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-const ver = (pkg.dependencies && pkg.dependencies["@vscode/codicons"]) || "latest";
-process.stdout.write(ver);
+const deps = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };
+const names = [
+  "@vscode/codicons",
+  "@vscode/tree-sitter-wasm",
+  "minimist",
+  "vscode-regexpp",
+  "jschardet",
+  "@vscode/iconv-lite-umd",
+  "http-proxy-agent",
+  "https-proxy-agent",
+];
+const specs = names.map((n) => `${n}@${deps[n] || "latest"}`);
+// undici 6.x is Node 18 compatible (undici 7.x requires Node 20+).
+specs.push("undici@^6.21.1");
+process.stdout.write(specs.join("\n"));
 ' "$VSCODE_SRC/package.json")"
 
-TMP_CODICONS="$(mktemp -d)"
-trap 'rm -rf "$TMP_CODICONS"' EXIT
-npm install --prefix "$TMP_CODICONS" --no-save --silent "@vscode/codicons@$CODICONS_VER"
-cp -r "$TMP_CODICONS/node_modules/@vscode/codicons/src/icons" "$OUT/node_modules/@vscode/codicons/src/"
-mkdir -p "$OUT/node_modules/@vscode/codicons/src/template"
-cp "$TMP_CODICONS/node_modules/@vscode/codicons/src/template/mapping.json" "$OUT/node_modules/@vscode/codicons/src/template/mapping.json"
+TMP_PKGS="$(mktemp -d)"
+trap 'rm -rf "$TMP_PKGS"' EXIT
+mapfile -t SPEC_ARR <<< "$PKG_SPECS"
+npm install --prefix "$TMP_PKGS" --no-save --omit=optional --ignore-scripts --silent "${SPEC_ARR[@]}"
 
-# 5. Write version stamp so MainActivity extracts assets cleanly on upgrades.
+# Codicons SVGs + mapping.json
+cp -rL "$TMP_PKGS/node_modules/@vscode/codicons/src/icons" "$OUT/node_modules/@vscode/codicons/src/"
+mkdir -p "$OUT/node_modules/@vscode/codicons/src/template"
+cp -L "$TMP_PKGS/node_modules/@vscode/codicons/src/template/mapping.json" "$OUT/node_modules/@vscode/codicons/src/template/mapping.json"
+
+# Tree-sitter language WASM grammars
+if [[ -d "$TMP_PKGS/node_modules/@vscode/tree-sitter-wasm/wasm" ]]; then
+  mkdir -p "$OUT/node_modules/@vscode/tree-sitter-wasm/wasm"
+  for wasm in "$TMP_PKGS/node_modules/@vscode/tree-sitter-wasm/wasm"/tree-sitter-*.wasm; do
+    [[ -f "$wasm" ]] || continue
+    cp -L "$wasm" "$OUT/node_modules/@vscode/tree-sitter-wasm/wasm/"
+  done
+fi
+
+# Pure-JS runtime packages for bootstrap-exthost.js and encoding_guess
+for mod in "$TMP_PKGS/node_modules"/*; do
+  base="$(basename "$mod")"
+  [[ "$base" == ".package-lock.json" || "$base" == ".bin" ]] && continue
+  if [[ "$base" == "@vscode" ]]; then
+    for sub in "$mod"/*; do
+      sub_base="$(basename "$sub")"
+      [[ "$sub_base" == "codicons" || "$sub_base" == "tree-sitter-wasm" ]] && continue
+      mkdir -p "$OUT/node_modules/@vscode"
+      cp -rL "$sub" "$OUT/node_modules/@vscode/$sub_base"
+    done
+  else
+    cp -rL "$mod" "$OUT/node_modules/$base"
+  fi
+done
+# Strip native binaries, TypeScript declarations, and source maps from bundled node_modules.
+find "$OUT/node_modules" -type f \( -name '*.node' -o -name '*.d.ts' -o -name '*.map' \) -delete || true
+
+# 6. Write version stamp so MainActivity extracts assets cleanly on upgrades.
 STAMP="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)-$(date -u +%Y%m%d%H%M%S)"
 echo "$STAMP" > "$OUT/rscode-asset-version.txt"
 

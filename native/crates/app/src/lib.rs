@@ -5,6 +5,10 @@
 
 #[cfg_attr(not(test), expect(dead_code, reason = "the code action menu of milestone 13 is its first desktop caller"))]
 mod action_list;
+#[cfg(target_os = "android")]
+mod android_tester;
+#[cfg(target_os = "android")]
+pub use android_tester::{TestReportSummary, run_android_feature_tests};
 mod app_icon;
 mod accessibility_signals;
 mod anything_quick_access;
@@ -376,7 +380,7 @@ pub fn run_android(app_root: PathBuf, user_data: PathBuf, home: PathBuf, workspa
     let workspace = workspace_dir.filter(|dir| dir.is_dir()).map(Workspace::open);
     let app = AppState {
         args: vec!["rscode".to_owned()],
-        runtime: Runtime::Bun,
+        runtime: Runtime::Node,
         user_data,
         app_root,
         builtins,

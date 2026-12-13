@@ -1,37 +1,61 @@
 package com.rokartur.rscode
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Looper
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
 
 class MainActivity : AppCompatActivity() {
 
+    private companion object {
+        const val PREFS_NAME = "rscode_prefs"
+        const val KEY_HIDE_OVERLAY = "hide_overlay"
+        const val KEY_STORAGE_PROMPTED = "storage_prompted"
+        const val REQ_STORAGE_PERMISSION = 1001
+        const val MAX_STATUS_LINES = 40
+    }
+
     private lateinit var rootLayout: FrameLayout
     private lateinit var surfaceView: GpuiSurfaceView
+    private lateinit var overlayPanel: LinearLayout
+    private lateinit var statusScroll: ScrollView
     private lateinit var statusOverlay: TextView
+    private lateinit var overlayToggle: TextView
     private val statusLines = ArrayDeque<String>()
     private var hasNativeError = false
     private val frameScheduled = AtomicBoolean(false)
@@ -39,6 +63,87 @@ class MainActivity : AppCompatActivity() {
     private val frameCallback = Choreographer.FrameCallback {
         frameScheduled.set(false)
         NativeBridge.nativeVsyncFrame()
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private var hideOverlayPref: Boolean
+        get() = prefs().getBoolean(KEY_HIDE_OVERLAY, false)
+        set(value) {
+            prefs().edit().putBoolean(KEY_HIDE_OVERLAY, value).apply()
+        }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun hasStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestStoragePermission() {
+        if (hasStoragePermission()) {
+            onNativeStatus("All Files Access already granted (/storage/emulated/0)", false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (e: Exception) {
+                    onNativeStatus("Could not open All Files Access settings: ${e.message}", true)
+                }
+            }
+        } else {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+                REQ_STORAGE_PERMISSION,
+            )
+        }
+    }
+
+    private fun makeOverlayButton(label: String, bgColor: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(bgColor)
+                cornerRadius = dp(4).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun runFeatureTests() {
+        overlayPanel.visibility = View.VISIBLE
+        val reportDir = if (hasStoragePermission()) {
+            File("/storage/emulated/0/Download").apply { mkdirs() }
+        } else {
+            onNativeStatus(
+                "Note: All Files Access not granted; saving test report to app filesDir. Tap Storage to save in /storage/emulated/0/Download.",
+                false,
+            )
+            filesDir
+        }
+        NativeBridge.nativeRunFeatureTests(reportDir.absolutePath)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,10 +154,21 @@ class MainActivity : AppCompatActivity() {
 
         val homeDir = File(filesDir, "home").apply { mkdirs() }
         val userData = File(homeDir, ".rscode").apply { mkdirs() }
-        val workspaceDir = File(filesDir, "workspace").apply { mkdirs() }
+        val tmpDir = File(filesDir, "tmp").apply { mkdirs() }
+
+        val storageReady = hasStoragePermission()
+        val workspaceDir = if (storageReady) {
+            File("/storage/emulated/0/RSCode").apply { mkdirs() }
+        } else {
+            File(filesDir, "workspace").apply { mkdirs() }
+        }
         val readme = File(workspaceDir, "README.md")
         if (!readme.exists() && workspaceDir.list()?.isEmpty() == true) {
-            readme.writeText("# RSCode on Android\n\nWelcome to RSCode running natively on Android with GPUI + Vulkan/GLES.\n")
+            runCatching {
+                readme.writeText(
+                    "# RSCode on Android\n\nWelcome to RSCode running natively on Android with GPUI + Vulkan/GLES.\n",
+                )
+            }
         }
 
         val metrics = resources.displayMetrics
@@ -80,27 +196,114 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+
+        overlayPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(0xDF, 0x16, 0x16, 0x1A))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            visibility = if (hideOverlayPref) View.GONE else View.VISIBLE
+        }
+
+        val buttonBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun addBarButton(btn: TextView, rightMarginDp: Int = 6) {
+            buttonBar.addView(
+                btn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    rightMargin = dp(rightMarginDp)
+                },
+            )
+        }
+        addBarButton(makeOverlayButton("Run Tests", Color.rgb(0x1F, 0x6F, 0xEB)) { runFeatureTests() })
+        addBarButton(makeOverlayButton("Storage", Color.rgb(0x2E, 0x7D, 0x32)) { requestStoragePermission() })
+        addBarButton(makeOverlayButton("Copy", Color.rgb(0x45, 0x45, 0x52)) {
+            writeClipboardText(statusOverlay.text.toString())
+            onNativeStatus("Copied diagnostic log to clipboard", false)
+        })
+        addBarButton(makeOverlayButton("Hide", Color.rgb(0x6E, 0x32, 0x32)) {
+            hideOverlayPref = true
+            overlayPanel.visibility = View.GONE
+        }, rightMarginDp = 0)
+
+        overlayPanel.addView(
+            buttonBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(6)
+            },
+        )
+
         statusOverlay = TextView(this).apply {
-            setBackgroundColor(Color.argb(0xCC, 0x18, 0x18, 0x18))
             setTextColor(Color.rgb(0xE0, 0xE0, 0xE0))
             typeface = Typeface.MONOSPACE
             textSize = 11f
-            setPadding(24, 24, 24, 24)
             text = "RSCode starting..."
-            setOnClickListener {
-                writeClipboardText(text.toString())
-                if (!hasNativeError) {
-                    visibility = View.GONE
-                }
-            }
         }
+        statusScroll = ScrollView(this).apply {
+            addView(
+                statusOverlay,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        overlayPanel.addView(
+            statusScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(190),
+            ),
+        )
+
         rootLayout.addView(
-            statusOverlay,
+            overlayPanel,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP,
             ),
+        )
+
+        overlayToggle = TextView(this).apply {
+            text = "DBG"
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            alpha = 0.45f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(0xCC, 0x26, 0x26, 0x30))
+                cornerRadius = dp(12).toFloat()
+            }
+            setOnClickListener {
+                if (overlayPanel.visibility == View.VISIBLE) {
+                    hideOverlayPref = true
+                    overlayPanel.visibility = View.GONE
+                } else {
+                    hideOverlayPref = false
+                    overlayPanel.visibility = View.VISIBLE
+                }
+            }
+        }
+        rootLayout.addView(
+            overlayToggle,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply {
+                rightMargin = dp(10)
+                bottomMargin = dp(10)
+            },
         )
 
         NativeBridge.nativeInit(
@@ -109,6 +312,8 @@ class MainActivity : AppCompatActivity() {
             userData.absolutePath,
             homeDir.absolutePath,
             workspaceDir.absolutePath,
+            tmpDir.absolutePath,
+            applicationInfo.nativeLibraryDir,
             metrics.widthPixels,
             metrics.heightPixels,
             metrics.density,
@@ -143,6 +348,11 @@ class MainActivity : AppCompatActivity() {
                 }
             },
         )
+
+        if (!storageReady && !prefs().getBoolean(KEY_STORAGE_PROMPTED, false)) {
+            prefs().edit().putBoolean(KEY_STORAGE_PROMPTED, true).apply()
+            requestStoragePermission()
+        }
     }
 
     override fun onStart() {
@@ -254,23 +464,130 @@ class MainActivity : AppCompatActivity() {
             if (isError) {
                 hasNativeError = true
                 statusOverlay.setTextColor(Color.rgb(0xFF, 0x7B, 0x72))
-                statusOverlay.visibility = View.VISIBLE
+                if (!hideOverlayPref) {
+                    overlayPanel.visibility = View.VISIBLE
+                }
             }
-            if (statusLines.size >= 16) {
+            if (statusLines.size >= MAX_STATUS_LINES) {
                 statusLines.removeFirst()
             }
             statusLines.addLast(if (isError) "ERR: $message" else message)
             statusOverlay.text = statusLines.joinToString("\n")
+            statusScroll.post { statusScroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
     fun onFirstFrameDrawn() {
         runOnUiThread {
-            if (!::statusOverlay.isInitialized) return@runOnUiThread
+            if (!::overlayPanel.isInitialized) return@runOnUiThread
             if (!hasNativeError) {
-                statusOverlay.visibility = View.GONE
+                overlayPanel.visibility = View.GONE
             }
         }
+    }
+
+    /**
+     * Executes an HTTP(S) request on behalf of `exthost::request` (Open VSX gallery, VSIX downloads, etc.).
+     * Returns `[4-byte big-endian HTTP status][response body]`, or `[0,0,0,0][UTF-8 error message]` on failure.
+     */
+    fun httpRequest(
+        url: String,
+        method: String,
+        headers: Array<String>,
+        body: ByteArray?,
+        timeoutMs: Int,
+    ): ByteArray {
+        return try {
+            var currentUrl = URL(url)
+            var currentMethod = method
+            var currentBody = body
+            var redirects = 0
+            while (true) {
+                val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = currentMethod
+                    instanceFollowRedirects = false
+                    connectTimeout = timeoutMs.coerceIn(1_000, 120_000)
+                    readTimeout = timeoutMs.coerceIn(1_000, 120_000)
+                    useCaches = false
+                    doInput = true
+                }
+                var hasAcceptEncoding = false
+                var hasUserAgent = false
+                var i = 0
+                while (i + 1 < headers.size) {
+                    val name = headers[i]
+                    val value = headers[i + 1]
+                    if (name.equals("Accept-Encoding", ignoreCase = true)) hasAcceptEncoding = true
+                    if (name.equals("User-Agent", ignoreCase = true)) hasUserAgent = true
+                    conn.addRequestProperty(name, value)
+                    i += 2
+                }
+                if (!hasAcceptEncoding) {
+                    conn.setRequestProperty("Accept-Encoding", "gzip")
+                }
+                if (!hasUserAgent) {
+                    conn.setRequestProperty("User-Agent", "RSCode/1.150.0 (Android)")
+                }
+                if (currentBody != null) {
+                    conn.doOutput = true
+                    conn.setFixedLengthStreamingMode(currentBody.size)
+                    conn.outputStream.use { it.write(currentBody) }
+                }
+
+                val status = conn.responseCode
+                if (status in listOf(301, 302, 303, 307, 308) && redirects < 10) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (location.isNullOrBlank()) {
+                        return packHttpResult(status, ByteArray(0))
+                    }
+                    val nextUrl = URL(currentUrl, location)
+                    if (currentUrl.protocol.equals("https", ignoreCase = true) &&
+                        nextUrl.protocol.equals("http", ignoreCase = true)
+                    ) {
+                        return packHttpError("Refused HTTPS to HTTP redirect to $nextUrl")
+                    }
+                    if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
+                        currentMethod = "GET"
+                        currentBody = null
+                    }
+                    currentUrl = nextUrl
+                    redirects += 1
+                    continue
+                }
+
+                val rawStream = if (status in 200..399) conn.inputStream else conn.errorStream
+                val responseBytes = if (rawStream == null) {
+                    ByteArray(0)
+                } else {
+                    val encoding = conn.contentEncoding ?: ""
+                    val stream = if (encoding.contains("gzip", ignoreCase = true)) {
+                        GZIPInputStream(rawStream)
+                    } else {
+                        rawStream
+                    }
+                    stream.use { it.readBytes() }
+                }
+                conn.disconnect()
+                return packHttpResult(status, responseBytes)
+            }
+        } catch (t: Throwable) {
+            packHttpError("${t.javaClass.simpleName}: ${t.message ?: "unknown error"}")
+        }
+    }
+
+    private fun packHttpResult(status: Int, body: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(4 + body.size)
+        out.write((status ushr 24) and 0xFF)
+        out.write((status ushr 16) and 0xFF)
+        out.write((status ushr 8) and 0xFF)
+        out.write(status and 0xFF)
+        out.write(body)
+        return out.toByteArray()
+    }
+
+    private fun packHttpError(message: String): ByteArray {
+        return packHttpResult(0, message.toByteArray(Charsets.UTF_8))
     }
 
     private fun extractAssetsIfNeeded(targetRoot: File) {

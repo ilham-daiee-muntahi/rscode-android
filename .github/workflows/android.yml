@@ -31,7 +31,7 @@ jobs:
       - name: Install build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config clang curl xz-utils unzip
+          sudo apt-get install -y --no-install-recommends pkg-config clang curl xz-utils unzip patch
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -48,6 +48,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -73,6 +78,9 @@ jobs:
 
       - name: Clone VS Code 1.150.0 source
         run: git clone --branch 1.150.0 --depth 1 https://github.com/microsoft/vscode upstream
+
+      - name: Build Extension Host bundle
+        run: VSCODE_SRC="$PWD/upstream" bun port/tools/build-exthost
 
       - name: Package Android assets
         run: bash port/tools/package-android-assets.sh
@@ -112,6 +120,38 @@ jobs:
           if "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/librscode_android.so" | grep -q 'libc++_shared.so'; then
             cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNILIBS/libc++_shared.so"
           fi
+
+          # Bundle nodejs-mobile v18.20.4 (libnode.so) and compile PIE child-process launcher libnode_runner.so.
+          curl -fsSL -o "$RUNNER_TEMP/nodejs-mobile.zip" \
+            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
+          unzip -q "$RUNNER_TEMP/nodejs-mobile.zip" -d "$RUNNER_TEMP/nodejs-mobile"
+          LIBNODE_PATH="$(find "$RUNNER_TEMP/nodejs-mobile" -path '*/arm64-v8a/libnode.so' | head -n 1)"
+          NODE_H_PATH="$(find "$RUNNER_TEMP/nodejs-mobile" -name 'node.h' | head -n 1)"
+          if [[ -z "$LIBNODE_PATH" || -z "$NODE_H_PATH" ]]; then
+            echo "ERROR: libnode.so or node.h not found in nodejs-mobile archive"
+            find "$RUNNER_TEMP/nodejs-mobile" -maxdepth 4
+            exit 1
+          fi
+          NODE_LIB_DIR="$(dirname "$LIBNODE_PATH")"
+          NODE_INCLUDE_DIR="$(dirname "$NODE_H_PATH")"
+          cat <<'EOF' > "$RUNNER_TEMP/node_runner.cpp"
+          #include <node.h>
+          int main(int argc, char* argv[]) {
+              return node::Start(argc, argv);
+          }
+          EOF
+          "$TOOLCHAIN/bin/aarch64-linux-android28-clang++" -O2 -fPIE -pie \
+            -I"$NODE_INCLUDE_DIR" \
+            "$RUNNER_TEMP/node_runner.cpp" \
+            -L"$NODE_LIB_DIR" -lnode -Wl,-rpath,'$ORIGIN' -lc++_shared \
+            -o "$JNILIBS/libnode_runner.so"
+          cp "$LIBNODE_PATH" "$JNILIBS/libnode.so"
+          cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNILIBS/libc++_shared.so"
+          "$TOOLCHAIN/bin/llvm-strip" --strip-debug "$JNILIBS/libnode_runner.so" || true
+          echo "=== libnode_runner.so dynamic deps ==="
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode_runner.so" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+          echo "=== libnode.so dynamic deps ==="
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode.so" | grep -E 'NEEDED|SONAME' || true
           ls -lh "$JNILIBS"
 
       - name: Build Debug APK

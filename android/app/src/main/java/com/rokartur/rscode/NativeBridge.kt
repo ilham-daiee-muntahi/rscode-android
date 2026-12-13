@@ -14,12 +14,17 @@ internal object NativeBridge {
         userData: String,
         homeDir: String,
         workspaceDir: String,
+        tmpDir: String,
+        nativeLibDir: String,
         widthPx: Int,
         heightPx: Int,
         density: Float,
         refreshHz: Float,
         darkMode: Boolean,
     )
+
+    @JvmStatic
+    external fun nativeRunFeatureTests(reportDir: String)
 
     @JvmStatic
     external fun nativeSurfaceCreated(surface: Surface, widthPx: Int, heightPx: Int, density: Float)

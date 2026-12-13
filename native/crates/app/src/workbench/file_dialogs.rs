@@ -61,6 +61,13 @@ impl Workbench {
         if let Some(configured) = configured.as_str().map(PathBuf::from).filter(|path| path.is_absolute() && path.exists()) {
             return configured;
         }
+        #[cfg(target_os = "android")]
+        {
+            let shared = PathBuf::from("/storage/emulated/0");
+            if std::fs::read_dir(&shared).is_ok() {
+                return shared;
+            }
+        }
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
     }
 

@@ -9,12 +9,13 @@ mod imp {
         send_host_event, set_host_callbacks, set_initial_display,
     };
     use jni::JavaVM;
-    use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+    use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
     use jni::sys::{JNI_TRUE, jboolean, jfloat, jint};
+    use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::path::PathBuf;
     use std::ptr::NonNull;
-    use std::sync::{Arc, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::Duration;
 
     #[link(name = "android")]
@@ -23,6 +24,25 @@ mod imp {
     }
 
     static STARTED: OnceLock<()> = OnceLock::new();
+    static APP_PATHS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    static LOG_BUFFER: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+    const MAX_LOG_LINES: usize = 300;
+
+    fn push_log_line(line: String) {
+        if let Ok(mut buf) = LOG_BUFFER.lock() {
+            if buf.len() >= MAX_LOG_LINES {
+                buf.pop_front();
+            }
+            buf.push_back(line);
+        }
+    }
+
+    fn recent_logs() -> Vec<String> {
+        LOG_BUFFER
+            .lock()
+            .map(|buf| buf.iter().cloned().collect())
+            .unwrap_or_default()
+    }
 
     struct DualLogger(android_logger::AndroidLogger);
 
@@ -33,6 +53,9 @@ mod imp {
 
         fn log(&self, record: &log::Record<'_>) {
             self.0.log(record);
+            if record.level() <= log::Level::Info {
+                push_log_line(format!("[{}][{}] {}", record.level(), record.target(), record.args()));
+            }
             if record.level() <= log::Level::Error {
                 report_error(&format!("[{}] {}", record.target(), record.args()));
             }
@@ -44,21 +67,21 @@ mod imp {
     }
 
     struct JniHostCallbacks {
-        jvm: JavaVM,
-        activity: GlobalRef,
+        jvm: Arc<JavaVM>,
+        activity: Arc<GlobalRef>,
     }
 
     impl JniHostCallbacks {
         fn call_void(&self, method: &str) {
             let Ok(mut env) = self.jvm.attach_current_thread() else { return };
-            let _ = env.call_method(&self.activity, method, "()V", &[]);
+            let _ = env.call_method(self.activity.as_obj(), method, "()V", &[]);
         }
 
         fn call_string_arg(&self, method: &str, value: &str) {
             let Ok(mut env) = self.jvm.attach_current_thread() else { return };
             let Ok(jstr) = env.new_string(value) else { return };
             let obj = JObject::from(jstr);
-            let _ = env.call_method(&self.activity, method, "(Ljava/lang/String;)V", &[JValue::Object(&obj)]);
+            let _ = env.call_method(self.activity.as_obj(), method, "(Ljava/lang/String;)V", &[JValue::Object(&obj)]);
         }
     }
 
@@ -74,7 +97,7 @@ mod imp {
         fn read_clipboard(&self) -> Option<String> {
             let mut env = self.jvm.attach_current_thread().ok()?;
             let result = env
-                .call_method(&self.activity, "readClipboardText", "()Ljava/lang/String;", &[])
+                .call_method(self.activity.as_obj(), "readClipboardText", "()Ljava/lang/String;", &[])
                 .ok()?
                 .l()
                 .ok()?;
@@ -106,7 +129,7 @@ mod imp {
             let Ok(jstr) = env.new_string(status) else { return };
             let obj = JObject::from(jstr);
             let _ = env.call_method(
-                &self.activity,
+                self.activity.as_obj(),
                 "onNativeStatus",
                 "(Ljava/lang/String;Z)V",
                 &[JValue::Object(&obj), JValue::Bool(u8::from(is_error))],
@@ -122,6 +145,74 @@ mod imp {
         env.get_string(s).map(String::from).unwrap_or_default()
     }
 
+    fn execute_android_http(
+        jvm: &JavaVM,
+        activity: &GlobalRef,
+        url: &str,
+        method: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        timeout_ms: u64,
+    ) -> anyhow::Result<exthost::request::Response> {
+        let mut env = jvm
+            .attach_current_thread()
+            .map_err(|e| anyhow::anyhow!("JNI attach failed: {e}"))?;
+        let j_url = env.new_string(url)?;
+        let j_method = env.new_string(method)?;
+        let header_count = i32::try_from(headers.len().saturating_mul(2)).unwrap_or(0);
+        let j_headers = env.new_object_array(header_count, "java/lang/String", JObject::null())?;
+        for (idx, (name, value)) in headers.iter().enumerate() {
+            let base = i32::try_from(idx.saturating_mul(2)).unwrap_or(0);
+            let j_name = env.new_string(name)?;
+            let j_val = env.new_string(value)?;
+            env.set_object_array_element(&j_headers, base, j_name)?;
+            env.set_object_array_element(&j_headers, base + 1, j_val)?;
+        }
+        let j_body = match body {
+            Some(bytes) => JObject::from(env.byte_array_from_slice(bytes)?),
+            None => JObject::null(),
+        };
+        let j_timeout = i32::try_from(timeout_ms.min(i32::MAX as u64)).unwrap_or(60_000);
+        let url_obj = JObject::from(j_url);
+        let method_obj = JObject::from(j_method);
+        let headers_obj = JObject::from(j_headers);
+
+        let result = env.call_method(
+            activity.as_obj(),
+            "httpRequest",
+            "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BI)[B",
+            &[
+                JValue::Object(&url_obj),
+                JValue::Object(&method_obj),
+                JValue::Object(&headers_obj),
+                JValue::Object(&j_body),
+                JValue::Int(j_timeout),
+            ],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            anyhow::bail!("Java exception during HTTP request to {url}");
+        }
+        let raw_obj = result?.l()?;
+        if raw_obj.is_null() {
+            anyhow::bail!("Android httpRequest returned null for {url}");
+        }
+        let byte_arr = JByteArray::from(raw_obj);
+        let bytes = env.convert_byte_array(&byte_arr)?;
+        if bytes.len() < 4 {
+            anyhow::bail!("Android httpRequest returned truncated buffer for {url}");
+        }
+        let status = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        if status == 0 {
+            let err = String::from_utf8_lossy(&bytes[4..]);
+            anyhow::bail!("HTTP error ({url}): {err}");
+        }
+        Ok(exthost::request::Response {
+            status: u16::try_from(status).unwrap_or(500),
+            body: bytes[4..].to_vec(),
+        })
+    }
+
     #[unsafe(no_mangle)]
     #[allow(clippy::too_many_arguments, reason = "JNI signature passes startup paths and screen metrics")]
     pub extern "system" fn Java_com_rokartur_rscode_NativeBridge_nativeInit(
@@ -132,6 +223,8 @@ mod imp {
         user_data: JString<'_>,
         home_dir: JString<'_>,
         workspace_dir: JString<'_>,
+        tmp_dir: JString<'_>,
+        native_lib_dir: JString<'_>,
         width_px: jint,
         height_px: jint,
         density: jfloat,
@@ -166,10 +259,17 @@ mod imp {
         });
 
         if let (Ok(jvm), Ok(activity_ref)) = (env.get_java_vm(), env.new_global_ref(&activity)) {
+            let jvm = Arc::new(jvm);
+            let activity_ref = Arc::new(activity_ref);
             set_host_callbacks(Arc::new(JniHostCallbacks {
-                jvm,
-                activity: activity_ref,
+                jvm: Arc::clone(&jvm),
+                activity: Arc::clone(&activity_ref),
             }));
+            exthost::request::set_android_http_handler(Arc::new(
+                move |url, method, headers, body, timeout_ms| {
+                    execute_android_http(&jvm, &activity_ref, url, method, headers, body, timeout_ms)
+                },
+            ));
         }
 
         let app_root = PathBuf::from(get_string(&mut env, &app_root));
@@ -177,6 +277,20 @@ mod imp {
         let home_dir = PathBuf::from(get_string(&mut env, &home_dir));
         let workspace_raw = get_string(&mut env, &workspace_dir);
         let workspace = (!workspace_raw.is_empty()).then(|| PathBuf::from(workspace_raw));
+        let tmp_raw = get_string(&mut env, &tmp_dir);
+        let native_lib_raw = get_string(&mut env, &native_lib_dir);
+
+        if !tmp_raw.is_empty() {
+            let _ = std::fs::create_dir_all(&tmp_raw);
+            // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
+            unsafe { std::env::set_var("TMPDIR", &tmp_raw) };
+        }
+        if !native_lib_raw.is_empty() {
+            // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
+            unsafe { std::env::set_var("RSCODE_ANDROID_NATIVE_LIB_DIR", &native_lib_raw) };
+        }
+
+        let _ = APP_PATHS.set((app_root.clone(), user_data.clone()));
 
         std::thread::Builder::new()
             .name("gpui-main".to_owned())
@@ -190,6 +304,46 @@ mod imp {
                 }
             })
             .expect("spawn gpui-main thread");
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_rokartur_rscode_NativeBridge_nativeRunFeatureTests(
+        mut env: jni::JNIEnv<'_>,
+        _cls: JClass<'_>,
+        report_dir: JString<'_>,
+    ) {
+        let report_dir = PathBuf::from(get_string(&mut env, &report_dir));
+        let Some((app_root, user_data)) = APP_PATHS.get().cloned() else {
+            report_error("Cannot run tests: RSCode not initialized yet");
+            return;
+        };
+        let logs = recent_logs();
+        let _ = std::thread::Builder::new()
+            .name("android-tester".to_owned())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                report_status("Running RSCode Android feature self-tests...");
+                match rscode_app::run_android_feature_tests(
+                    &app_root,
+                    &user_data,
+                    &report_dir,
+                    &logs,
+                    |line| report_status(line),
+                ) {
+                    Ok(summary) => {
+                        report_status(&format!(
+                            "Tests done: {} pass, {} fail, {} unsupported. Saved: {}",
+                            summary.passed,
+                            summary.failed,
+                            summary.unsupported,
+                            summary.markdown_path.display()
+                        ));
+                    }
+                    Err(error) => {
+                        report_error(&format!("Feature test runner failed: {error:#}"));
+                    }
+                }
+            });
     }
 
     #[unsafe(no_mangle)]

@@ -213,7 +213,13 @@ fn run_extension_host(
         HostProcess::Runtime(runtime) => {
             let entry = exthost_entry(&app_root);
             #[cfg(target_os = "android")]
-            if !entry.is_file() {
+            if !entry.is_file() || !runtime.executable().is_file() {
+                log::warn!(
+                    "Skipping extension host on Android (entry exists={}, runtime={} exists={})",
+                    entry.is_file(),
+                    runtime.executable().display(),
+                    runtime.executable().is_file()
+                );
                 return Ok(());
             }
             let (runtime, extra_args) = match host_debug.port {

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use anyhow::bail;
 
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -14,7 +16,11 @@ mod macos;
 mod proxy_rules;
 #[cfg(target_os = "windows")]
 mod windows;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "android")]
+pub use android::{AndroidHttpHandler, set_android_http_handler};
+#[cfg(target_os = "android")]
+use android::{lookup_kerberos_authorization, resolve_proxy_with, send};
+#[cfg(target_os = "linux")]
 use linux::{lookup_kerberos_authorization, resolve_proxy_with, send};
 #[cfg(target_os = "windows")]
 use windows::{lookup_kerberos_authorization, resolve_proxy_with, send};

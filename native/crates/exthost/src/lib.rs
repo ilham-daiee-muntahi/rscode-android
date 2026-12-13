@@ -76,14 +76,29 @@ pub enum Runtime {
 
 impl Runtime {
     /// The runtime next to the running executable (RSCode.app ships bun in Contents/MacOS), else the one on PATH.
+    /// On Android, resolves `libnode_runner.so` inside the app's native library directory (`extractNativeLibs="true"`).
     pub fn executable(self) -> PathBuf {
-        let name = match self {
-            Runtime::Bun => "bun",
-            Runtime::Node => "node",
-        };
-        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-        let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(file))).filter(|path| path.is_file());
-        bundled.unwrap_or_else(|| PathBuf::from(name))
+        #[cfg(target_os = "android")]
+        {
+            let _ = self;
+            if let Some(dir) = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR") {
+                let candidate = PathBuf::from(dir).join("libnode_runner.so");
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+            return PathBuf::from("node");
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let name = match self {
+                Runtime::Bun => "bun",
+                Runtime::Node => "node",
+            };
+            let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(file))).filter(|path| path.is_file());
+            bundled.unwrap_or_else(|| PathBuf::from(name))
+        }
     }
 
     fn runtime_args(self) -> &'static [&'static str] {
@@ -206,7 +221,12 @@ impl ExtensionHost {
     /// Starts the host and completes the handshake with `init_data` (an `IExtensionHostInitData`).
     pub fn start(options: HostOptions, init_data: &serde_json::Value) -> anyhow::Result<Self> {
         #[cfg(unix)]
-        let socket_path = std::env::temp_dir().join(format!("vscode-gpui-exthost-{}-{}.sock", std::process::id(), unique()));
+        let socket_dir = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        #[cfg(unix)]
+        let socket_path = socket_dir.join(format!("vscode-gpui-exthost-{}-{}.sock", std::process::id(), unique()));
         // A killed earlier process with the same (reused) pid leaves its socket file; bind fails with EADDRINUSE.
         #[cfg(unix)]
         let _ = std::fs::remove_file(&socket_path);
@@ -215,6 +235,10 @@ impl ExtensionHost {
         let mut listener = Listener::bind(&socket_path)?;
 
         let mut command = Command::new(options.runtime.executable());
+        #[cfg(target_os = "android")]
+        if let Some(dir) = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR") {
+            command.env("LD_LIBRARY_PATH", dir);
+        }
         command
             .args(options.runtime.runtime_args())
             .args(options.extra_args)
@@ -226,9 +250,9 @@ impl ExtensionHost {
             .env("DO_NOT_TRACK", "1")
             .envs(options.extra_env);
         hide_console(&mut command);
-        let child = command.spawn()?;
+        let mut child = command.spawn()?;
 
-        let stream = accept_with_timeout(&mut listener, Duration::from_secs(30))?;
+        let stream = accept_with_timeout(&mut listener, &mut child, Duration::from_secs(30))?;
         let reader_stream = stream.try_clone()?;
         let writer = Arc::new(Mutex::new(WriterState { stream, outgoing_id: 0, incoming_id: 0 }));
         let Inbox { sender, receiver: incoming } = options.inbox;
@@ -346,12 +370,12 @@ fn write_frame(stream: &mut Stream, frame: &Frame) {
 }
 
 #[cfg(windows)]
-fn accept_with_timeout(listener: &mut Listener, timeout: Duration) -> anyhow::Result<Stream> {
+fn accept_with_timeout(listener: &mut Listener, _child: &mut Child, timeout: Duration) -> anyhow::Result<Stream> {
     Ok(listener.accept(Some(timeout))?)
 }
 
 #[cfg(unix)]
-fn accept_with_timeout(listener: &mut Listener, timeout: Duration) -> anyhow::Result<Stream> {
+fn accept_with_timeout(listener: &mut Listener, child: &mut Child, timeout: Duration) -> anyhow::Result<Stream> {
     listener.set_nonblocking(true)?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -361,6 +385,9 @@ fn accept_with_timeout(listener: &mut Listener, timeout: Duration) -> anyhow::Re
                 return Ok(stream);
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if let Ok(Some(status)) = child.try_wait() {
+                    anyhow::bail!("extension host exited before connecting ({status})");
+                }
                 anyhow::ensure!(std::time::Instant::now() < deadline, "extension host did not connect within {timeout:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }

@@ -9,4 +9,5 @@
     public void finishApp();
     public void onNativeStatus(java.lang.String, boolean);
     public void onFirstFrameDrawn();
+    public byte[] httpRequest(java.lang.String, java.lang.String, java.lang.String[], byte[], int);
 }
