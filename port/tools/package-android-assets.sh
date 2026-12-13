@@ -178,6 +178,7 @@ const deps = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) 
 const names = [
   "@vscode/codicons",
   "@vscode/tree-sitter-wasm",
+  "@vscode/proxy-agent",
   "minimist",
   "vscode-regexpp",
   "jschardet",
@@ -193,6 +194,15 @@ process.stdout.write(specs.join("\n"));
 
 TMP_PKGS="$(mktemp -d)"
 trap 'rm -rf "$TMP_PKGS"' EXIT
+cat <<'EOF' > "$TMP_PKGS/package.json"
+{
+  "name": "rscode-android-runtime-deps",
+  "private": true,
+  "overrides": {
+    "undici": "^6.21.1"
+  }
+}
+EOF
 mapfile -t SPEC_ARR <<< "$PKG_SPECS"
 npm install --prefix "$TMP_PKGS" --no-save --omit=optional --ignore-scripts --silent "${SPEC_ARR[@]}"
 

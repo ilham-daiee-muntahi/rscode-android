@@ -296,17 +296,17 @@ pub fn run_android_feature_tests(
             if builtins.is_empty() {
                 return Err("no built-in extensions scanned".to_owned());
             }
-            let themes = theme::color_themes(&builtins)
+            cached_builtins = builtins;
+            let themes = theme::color_themes(&cached_builtins)
                 .map_err(|e| format!("color_themes failed: {e:#}"))?;
-            let dark = theme::load_theme(&builtins, "Default Dark Modern")
-                .map_err(|e| format!("load Default Dark Modern failed: {e:#}"))?;
-            let light = theme::load_theme(&builtins, "Default Light Modern")
-                .map_err(|e| format!("load Default Light Modern failed: {e:#}"))?;
+            let dark = theme::load_theme(&cached_builtins, "Dark Modern")
+                .map_err(|e| format!("load Dark Modern failed: {e:#}"))?;
+            let light = theme::load_theme(&cached_builtins, "Light Modern")
+                .map_err(|e| format!("load Light Modern failed: {e:#}"))?;
             let dark_bg = dark.color("editor.background");
             let light_bg = light.color("editor.background");
-            let count = builtins.len();
+            let count = cached_builtins.len();
             let theme_count = themes.len();
-            cached_builtins = builtins;
             Ok((
                 format!("{count} built-in extensions, {theme_count} color themes"),
                 format!("Dark Modern bg={dark_bg:?}, Light Modern bg={light_bg:?}"),
@@ -638,8 +638,9 @@ pub fn run_android_feature_tests(
                         .ok()
                         .map(|o| {
                             format!(
-                                "diag_status={} stderr={}",
+                                "diag_status={} stdout={} stderr={}",
                                 o.status,
+                                String::from_utf8_lossy(&o.stdout).chars().take(1000).collect::<String>(),
                                 String::from_utf8_lossy(&o.stderr).chars().take(1500).collect::<String>()
                             )
                         })
