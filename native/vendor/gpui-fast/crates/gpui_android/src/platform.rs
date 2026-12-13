@@ -53,6 +53,7 @@ pub struct AndroidPlatform {
     pending_surface: RefCell<Option<PendingSurface>>,
     pending_insets: RefCell<Option<AndroidInsets>>,
     appearance: Cell<WindowAppearance>,
+    launched: Cell<bool>,
     quit_requested: Cell<bool>,
 
     on_open_urls: CallbackSlot<Box<dyn FnMut(Vec<String>)>>,
@@ -103,6 +104,7 @@ impl AndroidPlatform {
             pending_surface: RefCell::new(None),
             pending_insets: RefCell::new(None),
             appearance: Cell::new(appearance),
+            launched: Cell::new(false),
             quit_requested: Cell::new(false),
             on_open_urls: CallbackSlot::default(),
             on_quit: CallbackSlot::default(),
@@ -268,9 +270,11 @@ impl AndroidPlatform {
                 for window in self.live_windows() {
                     window.set_active(active);
                 }
-                self.on_app_lifecycle.with(|cb| cb(phase));
-                if phase == AppLifecyclePhase::Foreground {
-                    self.on_reopen.with(|cb| cb());
+                if self.launched.get() {
+                    self.on_app_lifecycle.with(|cb| cb(phase));
+                    if phase == AppLifecyclePhase::Foreground {
+                        self.on_reopen.with(|cb| cb());
+                    }
                 }
             }
             HostEvent::MemoryWarning => {
@@ -314,10 +318,23 @@ impl Platform for AndroidPlatform {
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         host::report_status("Waiting for Android surface...");
         let mut host_events = Vec::new();
+        let mut deferred_events = Vec::new();
         while self.pending_surface.borrow().is_none() && !self.quit_requested.get() {
             host::drain_events(&mut host_events);
             for event in host_events.drain(..) {
-                self.handle_host_event(event);
+                match event {
+                    HostEvent::SurfaceCreated { .. }
+                    | HostEvent::SurfaceResized { .. }
+                    | HostEvent::SurfaceDestroyed(_)
+                    | HostEvent::InsetsChanged(_)
+                    | HostEvent::AppearanceChanged { .. }
+                    | HostEvent::Quit => {
+                        self.handle_host_event(event);
+                    }
+                    other => {
+                        deferred_events.push(other);
+                    }
+                }
                 if self.quit_requested.get() {
                     break;
                 }
@@ -332,6 +349,13 @@ impl Platform for AndroidPlatform {
         if !self.quit_requested.get() {
             host::report_status("Surface ready, launching workbench...");
             on_finish_launching();
+            self.launched.set(true);
+            for event in deferred_events.drain(..) {
+                self.handle_host_event(event);
+                if self.quit_requested.get() {
+                    break;
+                }
+            }
             host::report_status("Workbench launched, requesting first frame...");
             for window in self.live_windows() {
                 window.request_host_frame();

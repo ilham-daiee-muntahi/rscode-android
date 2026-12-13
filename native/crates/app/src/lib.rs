@@ -274,7 +274,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
     let application = application();
     // A click on the Dock icon without a window opens an empty one, as `app.on('activate')` does in app.ts.
     application.on_reopen(|cx| {
-        if cx.windows().is_empty() {
+        if cx.has_global::<AppState>() && cx.windows().is_empty() {
             open_window_or_log(WindowRequest::default(), cx);
         }
     });
@@ -387,7 +387,7 @@ pub fn run_android(app_root: PathBuf, user_data: PathBuf, home: PathBuf, workspa
 
     let application = application();
     application.on_reopen(|cx| {
-        if cx.windows().is_empty() {
+        if cx.has_global::<AppState>() && cx.windows().is_empty() {
             open_window_or_log(WindowRequest::default(), cx);
         }
     });
