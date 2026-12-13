@@ -139,6 +139,9 @@ pub(crate) struct AndroidWindowInner {
     visibility: Cell<WindowVisibility>,
     frame_pending: Cell<bool>,
     needs_redraw: Cell<bool>,
+    force_next_render: Cell<bool>,
+    first_frame_presented: Cell<bool>,
+    draw_retry_count: Cell<u32>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
     mouse_position: Cell<Point<Pixels>>,
     modifiers: Cell<Modifiers>,
@@ -194,6 +197,9 @@ impl AndroidWindow {
             visibility: Cell::new(WindowVisibility::Visible),
             frame_pending: Cell::new(false),
             needs_redraw: Cell::new(true),
+            force_next_render: Cell::new(false),
+            first_frame_presented: Cell::new(false),
+            draw_retry_count: Cell::new(0),
             input_handler: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
             modifiers: Cell::new(Modifiers::default()),
@@ -262,7 +268,7 @@ impl HasDisplayHandle for AndroidWindow {
 }
 
 impl AndroidWindowInner {
-    fn request_host_frame(&self) {
+    pub(crate) fn request_host_frame(&self) {
         self.needs_redraw.set(true);
         if !self.frame_pending.replace(true)
             && let Some(callbacks) = host::callbacks()
@@ -308,10 +314,12 @@ impl AndroidWindowInner {
         } else {
             match WgpuRenderer::new(self.gpu_context.clone(), &raw, config, None) {
                 Ok(renderer) => {
-                    log::info!(
-                        "WgpuRenderer initialized on Android: {:?} ({width_px}x{height_px} @ {scale}x)",
+                    let msg = format!(
+                        "WgpuRenderer ready: {:?} ({width_px}x{height_px} @ {scale}x)",
                         renderer.gpu_specs()
                     );
+                    log::info!("{msg}");
+                    host::report_status(&msg);
                     *renderer_guard = Some(renderer);
                 }
                 Err(error) => {
@@ -401,10 +409,11 @@ impl AndroidWindowInner {
         self.frame_pending.set(false);
         self.tick_touch_gestures();
         if self.needs_redraw.replace(false) {
+            let force_render = self.force_next_render.replace(false);
             self.on_request_frame.with(|cb| {
                 cb(RequestFrameOptions {
                     require_presentation: true,
-                    force_render: false,
+                    force_render,
                     signal_at: None,
                     signal_source: gpui::FrameRequestSource::NativeCallback,
                 })
@@ -1011,8 +1020,47 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn draw(&self, scene: &Scene) {
-        if let Some(renderer) = self.inner.renderer.borrow_mut().as_mut() {
-            renderer.draw(scene);
+        let outcome = {
+            let mut guard = self.inner.renderer.borrow_mut();
+            guard
+                .as_mut()
+                .map(|renderer| (renderer.draw(scene), renderer.needs_redraw()))
+        };
+        let Some((presented, renderer_needs_redraw)) = outcome else {
+            return;
+        };
+        if presented {
+            self.inner.draw_retry_count.set(0);
+            if !self.inner.first_frame_presented.replace(true) {
+                log::info!(
+                    "First Android frame presented (quads={}, mono={}, poly={})",
+                    scene.quads.len(),
+                    scene.monochrome_sprites.len(),
+                    scene.polychrome_sprites.len()
+                );
+                host::report_first_frame();
+            }
+            if renderer_needs_redraw {
+                self.inner.force_next_render.set(true);
+                self.inner.request_host_frame();
+            }
+        } else {
+            let retries = self.inner.draw_retry_count.get().saturating_add(1);
+            self.inner.draw_retry_count.set(retries);
+            if renderer_needs_redraw {
+                self.inner.force_next_render.set(true);
+            }
+            if retries <= 12 {
+                self.inner.request_host_frame();
+            } else {
+                log::error!(
+                    "WgpuRenderer::draw returned false {} times (quads={}, mono={}, poly={})",
+                    retries,
+                    scene.quads.len(),
+                    scene.monochrome_sprites.len(),
+                    scene.polychrome_sprites.len()
+                );
+            }
         }
     }
 

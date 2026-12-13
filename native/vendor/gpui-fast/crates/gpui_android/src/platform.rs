@@ -312,6 +312,7 @@ impl Platform for AndroidPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
+        host::report_status("Waiting for Android surface...");
         let mut host_events = Vec::new();
         while self.pending_surface.borrow().is_none() && !self.quit_requested.get() {
             host::drain_events(&mut host_events);
@@ -329,7 +330,12 @@ impl Platform for AndroidPlatform {
         }
 
         if !self.quit_requested.get() {
+            host::report_status("Surface ready, launching workbench...");
             on_finish_launching();
+            host::report_status("Workbench launched, requesting first frame...");
+            for window in self.live_windows() {
+                window.request_host_frame();
+            }
         }
 
         while !self.quit_requested.get() {

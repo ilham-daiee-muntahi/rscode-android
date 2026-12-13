@@ -478,6 +478,8 @@ impl CliProfile {
 /// `open_window` from a window's command: a failure is logged, the other windows stay.
 pub(crate) fn open_window_or_log(request: WindowRequest, cx: &mut App) {
     if let Err(error) = open_window(request, cx) {
+        #[cfg(target_os = "android")]
+        log::error!("[windows] opening a window: {error:#}");
         eprintln!("[windows] opening a window: {error:#}");
     }
 }

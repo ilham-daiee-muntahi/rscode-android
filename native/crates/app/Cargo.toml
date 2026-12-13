@@ -107,6 +107,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+log = "0.4"
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 

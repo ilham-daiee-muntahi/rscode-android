@@ -6,14 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.view.Choreographer
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -27,6 +31,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootLayout: FrameLayout
     private lateinit var surfaceView: GpuiSurfaceView
+    private lateinit var statusOverlay: TextView
+    private val statusLines = ArrayDeque<String>()
+    private var hasNativeError = false
     private val frameScheduled = AtomicBoolean(false)
 
     private val frameCallback = Choreographer.FrameCallback {
@@ -58,19 +65,6 @@ class MainActivity : AppCompatActivity() {
         val darkMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-        NativeBridge.nativeInit(
-            this,
-            appRoot.absolutePath,
-            userData.absolutePath,
-            homeDir.absolutePath,
-            workspaceDir.absolutePath,
-            metrics.widthPixels,
-            metrics.heightPixels,
-            metrics.density,
-            refreshHz,
-            darkMode,
-        )
-
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(0x1E, 0x1E, 0x1E))
             layoutParams = ViewGroup.LayoutParams(
@@ -86,6 +80,42 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        statusOverlay = TextView(this).apply {
+            setBackgroundColor(Color.argb(0xCC, 0x18, 0x18, 0x18))
+            setTextColor(Color.rgb(0xE0, 0xE0, 0xE0))
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setPadding(24, 24, 24, 24)
+            text = "RSCode starting..."
+            setOnClickListener {
+                writeClipboardText(text.toString())
+                if (!hasNativeError) {
+                    visibility = View.GONE
+                }
+            }
+        }
+        rootLayout.addView(
+            statusOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+
+        NativeBridge.nativeInit(
+            this,
+            appRoot.absolutePath,
+            userData.absolutePath,
+            homeDir.absolutePath,
+            workspaceDir.absolutePath,
+            metrics.widthPixels,
+            metrics.heightPixels,
+            metrics.density,
+            refreshHz,
+            darkMode,
+        )
+
         setContentView(rootLayout)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, windowInsets ->
@@ -215,6 +245,31 @@ class MainActivity : AppCompatActivity() {
     fun finishApp() {
         runOnUiThread {
             finish()
+        }
+    }
+
+    fun onNativeStatus(message: String, isError: Boolean) {
+        runOnUiThread {
+            if (!::statusOverlay.isInitialized) return@runOnUiThread
+            if (isError) {
+                hasNativeError = true
+                statusOverlay.setTextColor(Color.rgb(0xFF, 0x7B, 0x72))
+                statusOverlay.visibility = View.VISIBLE
+            }
+            if (statusLines.size >= 16) {
+                statusLines.removeFirst()
+            }
+            statusLines.addLast(if (isError) "ERR: $message" else message)
+            statusOverlay.text = statusLines.joinToString("\n")
+        }
+    }
+
+    fun onFirstFrameDrawn() {
+        runOnUiThread {
+            if (!::statusOverlay.isInitialized) return@runOnUiThread
+            if (!hasNativeError) {
+                statusOverlay.visibility = View.GONE
+            }
         }
     }
 

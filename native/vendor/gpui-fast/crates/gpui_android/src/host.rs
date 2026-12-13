@@ -186,6 +186,8 @@ pub trait HostCallbacks: Send + Sync + 'static {
     fn open_url(&self, url: &str);
     fn request_frame(&self);
     fn quit(&self);
+    fn report_status(&self, status: &str, is_error: bool);
+    fn report_first_frame(&self);
 }
 
 struct SharedHost {
@@ -212,6 +214,27 @@ pub fn set_host_callbacks(callbacks: Arc<dyn HostCallbacks>) {
 
 pub(crate) fn callbacks() -> Option<&'static Arc<dyn HostCallbacks>> {
     CALLBACKS.get()
+}
+
+/// Reports a non-fatal startup/diagnostic status message to the Android host UI.
+pub fn report_status(message: &str) {
+    if let Some(callbacks) = callbacks() {
+        callbacks.report_status(message, false);
+    }
+}
+
+/// Reports an error or panic message to the Android host UI.
+pub fn report_error(message: &str) {
+    if let Some(callbacks) = callbacks() {
+        callbacks.report_status(message, true);
+    }
+}
+
+/// Notifies the Android host UI that the first GPU frame was presented successfully.
+pub fn report_first_frame() {
+    if let Some(callbacks) = callbacks() {
+        callbacks.report_first_frame();
+    }
 }
 
 /// Sets the initial screen metrics before the GPUI main thread starts.

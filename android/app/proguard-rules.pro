@@ -7,4 +7,6 @@
     public void openUrl(java.lang.String);
     public void requestFrame();
     public void finishApp();
+    public void onNativeStatus(java.lang.String, boolean);
+    public void onFirstFrameDrawn();
 }

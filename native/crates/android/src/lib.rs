@@ -5,8 +5,8 @@ mod imp {
     use gpui::AppLifecyclePhase;
     use gpui_android::host::{
         AndroidInsets, AndroidKeyEvent, AndroidTouchEvent, HostCallbacks, HostEvent,
-        InitialDisplayState, SurfaceHandle, TouchAction, send_host_event, set_host_callbacks,
-        set_initial_display,
+        InitialDisplayState, SurfaceHandle, TouchAction, report_error, report_status,
+        send_host_event, set_host_callbacks, set_initial_display,
     };
     use jni::JavaVM;
     use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
@@ -23,6 +23,25 @@ mod imp {
     }
 
     static STARTED: OnceLock<()> = OnceLock::new();
+
+    struct DualLogger(android_logger::AndroidLogger);
+
+    impl log::Log for DualLogger {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            self.0.enabled(metadata)
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            self.0.log(record);
+            if record.level() <= log::Level::Error {
+                report_error(&format!("[{}] {}", record.target(), record.args()));
+            }
+        }
+
+        fn flush(&self) {
+            self.0.flush();
+        }
+    }
 
     struct JniHostCallbacks {
         jvm: JavaVM,
@@ -81,6 +100,22 @@ mod imp {
         fn quit(&self) {
             self.call_void("finishApp");
         }
+
+        fn report_status(&self, status: &str, is_error: bool) {
+            let Ok(mut env) = self.jvm.attach_current_thread() else { return };
+            let Ok(jstr) = env.new_string(status) else { return };
+            let obj = JObject::from(jstr);
+            let _ = env.call_method(
+                &self.activity,
+                "onNativeStatus",
+                "(Ljava/lang/String;Z)V",
+                &[JValue::Object(&obj), JValue::Bool(u8::from(is_error))],
+            );
+        }
+
+        fn report_first_frame(&self) {
+            self.call_void("onFirstFrameDrawn");
+        }
     }
 
     fn get_string(env: &mut jni::JNIEnv<'_>, s: &JString<'_>) -> String {
@@ -107,14 +142,19 @@ mod imp {
             return;
         }
 
-        android_logger::init_once(
+        let android_log = android_logger::AndroidLogger::new(
             android_logger::Config::default()
                 .with_max_level(log::LevelFilter::Info)
                 .with_tag("RSCode"),
         );
+        if log::set_boxed_logger(Box::new(DualLogger(android_log))).is_ok() {
+            log::set_max_level(log::LevelFilter::Info);
+        }
 
         std::panic::set_hook(Box::new(|info| {
-            log::error!("RSCode panic: {info}");
+            let msg = format!("PANIC: {info}");
+            log::error!("{msg}");
+            report_error(&msg);
         }));
 
         set_initial_display(InitialDisplayState {
@@ -142,8 +182,11 @@ mod imp {
             .name("gpui-main".to_owned())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
+                report_status("Starting RSCode runtime...");
                 if let Err(error) = rscode_app::run_android(app_root, user_data, home_dir, workspace) {
-                    log::error!("rscode_app::run_android failed: {error:#}");
+                    let msg = format!("run_android failed: {error:#}");
+                    log::error!("{msg}");
+                    report_error(&msg);
                 }
             })
             .expect("spawn gpui-main thread");
