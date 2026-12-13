@@ -219,13 +219,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun extractAssetsIfNeeded(targetRoot: File) {
-        val versionFile = File(targetRoot, ".rscode-asset-version")
+        val versionFile = File(targetRoot, "rscode-asset-version.txt")
         val packagedVersion = runCatching {
-            assets.open("app/.rscode-asset-version").bufferedReader().use { it.readText().trim() }
-        }.getOrNull() ?: return
+            assets.open("app/rscode-asset-version.txt").bufferedReader().use { it.readText().trim() }
+        }.getOrNull()
 
         val installedVersion = runCatching { versionFile.readText().trim() }.getOrNull()
-        if (installedVersion == packagedVersion && File(targetRoot, "product.json").isFile) {
+        val upToDate = if (packagedVersion != null) {
+            installedVersion == packagedVersion && File(targetRoot, "product.json").isFile
+        } else {
+            File(targetRoot, "product.json").isFile
+        }
+        if (upToDate) {
             return
         }
 

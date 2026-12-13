@@ -96,7 +96,7 @@ cp "$TMP_CODICONS/node_modules/@vscode/codicons/src/template/mapping.json" "$OUT
 
 # 5. Write version stamp so MainActivity extracts assets cleanly on upgrades.
 STAMP="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)-$(date -u +%Y%m%d%H%M%S)"
-echo "$STAMP" > "$OUT/.rscode-asset-version"
+echo "$STAMP" > "$OUT/rscode-asset-version.txt"
 
 echo "Packaged Android assets into $OUT ($STAMP)"
 du -sh "$OUT"
