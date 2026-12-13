@@ -1,0 +1,53 @@
+@import "tailwindcss";
+@import "@fontsource-variable/noto-sans/wght.css";
+
+@theme {
+  --font-sans: "Noto Sans Variable", system-ui, sans-serif;
+
+  /* Light 2026 and Dark 2026, VS Code's default themes: upstream extensions/theme-defaults/themes/2026-*.json. */
+  --color-page: light-dark(#ffffff, #121314);
+  --color-fg: light-dark(#606060, #bfbfbf);
+  --color-strong: light-dark(#202020, #ffffff);
+  --color-line: light-dark(#e2e2e5, #2a2b2c);
+  --color-hover: light-dark(#00000014, #ffffff14);
+  --color-accent: #f3632f;
+  --color-accent-hover: #e0541f;
+  --color-ink: #1f0e06;
+}
+
+/* The download of the visitor's platform, which __root.tsx writes to data-platform. */
+@custom-variant detected {
+  :root[data-platform="macos"] &[data-os="macos"],
+  :root[data-platform="linux"] &[data-os="linux"],
+  :root[data-platform="windows"] &[data-os="windows"] {
+    @slot;
+  }
+}
+@custom-variant in-detected {
+  :root[data-platform="macos"] [data-os="macos"] &,
+  :root[data-platform="linux"] [data-os="linux"] &,
+  :root[data-platform="windows"] [data-os="windows"] & {
+    @slot;
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-strong);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .icon {
+    display: inline-block;
+    flex: none;
+    width: 1em;
+    height: 1em;
+    background: currentColor;
+    mask: no-repeat center / contain;
+  }
+}

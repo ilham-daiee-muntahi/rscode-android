@@ -1,0 +1,724 @@
+{
+  "chat.agentHost.codexAgent.binaryArgs": null,
+  "chat.agentHost.codexAgent.codexHome": null,
+  "chat.agentHost.codexAgent.sdkRoot": null,
+  "chat.agentHost.experimental.titleGeneration": {
+    "agentHost": {
+      "derivedKeys": {},
+      "key": "titleGeneration"
+    },
+    "default": "utility",
+    "description": "Controls how new sessions and chats get an automatic title. Changes apply to new sessions; existing sessions and their chats retain their strategy.",
+    "enum": [
+      "utility",
+      "activeAgent",
+      "agentReview"
+    ],
+    "enumDescriptions": [
+      "A utility model generates titles immediately.",
+      "The active agent names new sessions and chats using rename tools.",
+      "Seed titles immediately and refine them in the background if the first response turn completes successfully. On later turns, remind the active agent that it may rename a chat when the generated title is inaccurate or no longer reflects the user's goal."
+    ],
+    "experiment": {
+      "mode": "auto"
+    },
+    "restricted": false,
+    "scope": 1,
+    "section": {
+      "id": "chatAgentHostStarter",
+      "title": "Chat Agent Host Starter"
+    },
+    "tags": [
+      "experimental",
+      "advanced",
+      "onExP"
+    ],
+    "type": "string"
+  },
+  "chat.agentHost.moveChats.enabled": {
+    "agentHost": {
+      "key": "chatMoves.enabled"
+    },
+    "default": false,
+    "description": "Enables moving chats between Agent Host sessions and into new sessions.",
+    "experiment": {
+      "mode": "startup"
+    },
+    "restricted": false,
+    "scope": 1,
+    "section": {
+      "id": "chatAgentHostStarter",
+      "title": "Chat Agent Host Starter"
+    },
+    "tags": [
+      "experimental",
+      "onExP"
+    ],
+    "type": "boolean"
+  },
+  "chat.agentMerge.enabled": {
+    "agentHost": {
+      "key": "agentMerge.enabled"
+    },
+    "default": false,
+    "experiment": {
+      "mode": "auto"
+    },
+    "markdownDescription": "Enables the experimental Agent Merge controller and its commands. Agent Merge can monitor an agent session's pull request, ask the agent to address selected blockers, and optionally merge the pull request when it is ready. It is paused while `#chat.artifactIntegrations.enabled#` is enabled; its saved choices are preserved.",
+    "restricted": false,
+    "scope": 1,
+    "section": {
+      "id": "chatAgentHostStarter",
+      "title": "Chat Agent Host Starter"
+    },
+    "tags": [
+      "experimental",
+      "agentMerge",
+      "onExP"
+    ],
+    "type": "boolean"
+  },
+  "chat.appWindowScreenshots.enabled": {
+    "default": false,
+    "experiment": {
+      "mode": "auto"
+    },
+    "markdownDescription": "Controls whether chat can attach a screenshot of the window of another app, such as the browser or simulator that runs the app that you are building. **Attach Screenshot of App Window** captures the window that you are using or just left, and you can mark up the screenshot before you send it. After you use it, a chat tip offers to enable its keybinding in all apps.",
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "chatSidebar",
+      "title": "Chat"
+    },
+    "tags": [
+      "experimental",
+      "onExP"
+    ],
+    "type": "boolean"
+  },
+  "chat.customizations.copilotConnectors.suggestions.enabled": {
+    "default": false,
+    "experiment": {
+      "mode": "auto"
+    },
+    "markdownDescription": "Lets the agent in Copilot sessions list Copilot connectors and suggest connecting one when a request needs a service it has no tools for. Requires `#chat.customizations.copilotConnectors.enabled#`.",
+    "restricted": false,
+    "scope": 1,
+    "section": {
+      "id": "chatSidebar",
+      "title": "Chat"
+    },
+    "tags": [
+      "experimental",
+      "onExP"
+    ],
+    "type": "boolean"
+  },
+  "chat.hooks.showWarnings": {
+    "default": false,
+    "markdownDescription": "Controls whether the chat shows a warning when a hook fails to start, exits with an error, or reports a warning. This setting is only used by the Copilot harness.",
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "chatSidebar",
+      "title": "Chat"
+    },
+    "tags": [
+      "preview",
+      "hooks",
+      "agent"
+    ],
+    "title": "Show Hook Warnings",
+    "type": "boolean"
+  },
+  "chat.mcp.gallery.enabled": {
+    "default": false,
+    "description": "Enables the default Marketplace for Model Context Protocol (MCP) servers.",
+    "included": true,
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "chatSidebar",
+      "title": "Chat"
+    },
+    "tags": [
+      "preview"
+    ],
+    "type": "boolean"
+  },
+  "chat.tools.eligibleForAutoApproval": {
+    "additionalProperties": {
+      "type": "boolean"
+    },
+    "default": {},
+    "examples": [
+      {
+        "fetch": false,
+        "runTask": false
+      }
+    ],
+    "markdownDescription": "Controls which tools are eligible for automatic approval. Tools set to 'false' will always present a confirmation and will never offer the option to auto-approve. The default behavior (or setting a tool to 'true') may result in the tool offering auto-approval options.",
+    "policy": {
+      "category": "InteractiveSession",
+      "localization": {
+        "description": {
+          "key": "chat.tools.eligibleForAutoApproval",
+          "value": "Controls which tools are eligible for automatic approval. Tools set to 'false' will always present a confirmation and will never offer the option to auto-approve. The default behavior (or setting a tool to 'true') may result in the tool offering auto-approval options."
+        }
+      },
+      "minimumVersion": "1.107",
+      "name": "ChatToolsEligibleForAutoApproval"
+    },
+    "propertyNames": {
+      "enum": [
+        "askQuestions",
+        "clickElement",
+        "configureAutomation",
+        "createAndRunTask",
+        "deleteAutomation",
+        "dragElement",
+        "extensions",
+        "getTaskOutput",
+        "getTerminalOutput",
+        "handleDialog",
+        "hoverElement",
+        "killTerminal",
+        "listAutomations",
+        "navigatePage",
+        "openBrowserPage",
+        "readPage",
+        "rename",
+        "renderMermaidDiagram",
+        "report_customization_migration",
+        "requires_confirmation_tool",
+        "reviewPlan",
+        "runAutomation",
+        "runInTerminal",
+        "runPlaywrightCode",
+        "runSubagent",
+        "runTask",
+        "runTests",
+        "screenshotPage",
+        "sendToTerminal",
+        "terminalLastCommand",
+        "terminalSelection",
+        "testFailure",
+        "todo",
+        "typeInPage",
+        "usages"
+      ],
+      "enumDescriptions": [
+        "askQuestions - Ask structured clarifying questions using single select, multi-select, or freeform inputs to collect task requirements before proceeding.",
+        "clickElement - Click an element in a browser page",
+        "configureAutomation - Create or update an automation",
+        "createAndRunTask - Create and run a task in the workspace",
+        "deleteAutomation - Delete a scheduled agent automation",
+        "dragElement - Drag an element over another element",
+        "extensions - Search for VS Code extensions",
+        "getTaskOutput - Get Task Output",
+        "getTerminalOutput - Get Terminal Output",
+        "handleDialog - Respond to a dialog in a browser page",
+        "hoverElement - Hover over an element in a browser page",
+        "killTerminal - Kill Terminal",
+        "listAutomations - List scheduled agent automations",
+        "navigatePage - Navigate or reload a browser page",
+        "openBrowserPage - Open a URL in the integrated browser",
+        "readPage - Read the content of a browser page",
+        "rename - Rename a symbol across the workspace",
+        "renderMermaidDiagram - Render a Mermaid.js diagram from markup.",
+        "report_customization_migration - Report Customization Migration",
+        "requires_confirmation_tool - Requires Confirmation Tool",
+        "reviewPlan - Ask the user to review and approve a plan before proceeding.",
+        "runAutomation - Run a configured agent automation now",
+        "runInTerminal - Run commands in the terminal",
+        "runPlaywrightCode - Run a Playwright code snippet against a browser page",
+        "runSubagent - Run a task within an isolated subagent context to enable efficient organization of tasks and context window management.",
+        "runTask - Run tasks in the workspace",
+        "runTests - Run unit tests (optionally with coverage)",
+        "screenshotPage - Capture a screenshot of a browser page",
+        "sendToTerminal - Send to Terminal",
+        "terminalLastCommand - Get Terminal Last Command",
+        "terminalSelection - Get Terminal Selection",
+        "testFailure - Include test failure information",
+        "todo - Manage and track todo items for task planning",
+        "typeInPage - Type text or press keys in a browser page",
+        "usages - Find references, definitions, and implementations of a symbol"
+      ]
+    },
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "chatSidebar",
+      "title": "Chat"
+    },
+    "tags": [
+      "chatPermissions"
+    ],
+    "type": "object"
+  },
+  "editor.codeActionsOnSave": {
+    "additionalProperties": {
+      "enum": [
+        "always",
+        "explicit",
+        "never",
+        true,
+        false
+      ],
+      "type": "string"
+    },
+    "default": {},
+    "markdownDescription": "Run Code Actions for the editor on save. Code Actions must be specified and the editor must not be shutting down. When `#files.autoSave#` is set to `afterDelay`, Code Actions will only be run when the file is saved explicitly. Example: `\"source.organizeImports\": \"explicit\" `",
+    "oneOf": [
+      {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    ],
+    "properties": {
+      "source.sort.json": {
+        "default": "explicit",
+        "description": "Controls whether 'source.sort.json' actions should be run on file save.",
+        "enum": [
+          "always",
+          "explicit",
+          "never",
+          true,
+          false
+        ],
+        "enumDescriptions": [
+          "Triggers Code Actions on explicit saves and auto saves triggered by window or focus changes.",
+          "Triggers Code Actions only when explicitly saved",
+          "Never triggers Code Actions on save",
+          "Triggers Code Actions only when explicitly saved. This value will be deprecated in favor of \"explicit\".",
+          "Never triggers Code Actions on save. This value will be deprecated in favor of \"never\"."
+        ],
+        "type": "string"
+      }
+    },
+    "restricted": false,
+    "scope": 6,
+    "section": {
+      "id": "editor",
+      "order": 5,
+      "title": "Editor"
+    },
+    "type": [
+      "object",
+      "array"
+    ]
+  },
+  "editor.defaultFormatter": {
+    "default": null,
+    "description": "Defines a default formatter which takes precedence over all other formatter settings. Must be the identifier of an extension contributing a formatter.",
+    "enum": [
+      null,
+      "vscode.json-language-features",
+      "vscode.css-language-features",
+      "vscode.html-language-features",
+      "vscode.markdown-language-features",
+      "vscode.markdown-math",
+      "vscode.php-language-features",
+      "vscode.typescript-language-features",
+      "vscode.configuration-editing",
+      "vscode.debug-auto-launch",
+      "vscode.debug-server-ready",
+      "vscode-gpui.dump-core-settings",
+      "vscode.emmet",
+      "vscode.extension-editing",
+      "vscode.git",
+      "vscode.git-base",
+      "vscode.github",
+      "vscode.github-authentication",
+      "vscode.grunt",
+      "vscode.gulp",
+      "vscode.ipynb",
+      "vscode.jake",
+      "ms-vscode.js-debug",
+      "ms-vscode.js-debug-companion",
+      "vscode.merge-conflict",
+      "vscode.mermaid-markdown-features",
+      "vscode.microsoft-authentication",
+      "vscode.npm",
+      "vscode.pdf-preview",
+      "vscode.references-view",
+      "vscode.search-result",
+      "vscode.simple-browser",
+      "vscode.terminal-suggest",
+      "vscode.tunnel-forwarding",
+      "vscode.vscode-api-tests",
+      "vscode.vscode-colorize-perf-tests",
+      "vscode.vscode-colorize-tests",
+      "ms-vscode.vscode-js-profile-table",
+      "vscode.vscode-test-resolver"
+    ],
+    "enumItemLabels": [
+      "None",
+      "JSON Language Features",
+      "CSS Language Features",
+      "HTML Language Features",
+      "Markdown Language Features",
+      "Markdown Math",
+      "PHP Language Features",
+      "JavaScript and TypeScript Language Features",
+      "Configuration Editing",
+      "Node Debug Auto-attach",
+      "Server Ready Action",
+      "",
+      "Emmet",
+      "Extension Authoring",
+      "Git",
+      "Git Base",
+      "GitHub",
+      "GitHub Authentication",
+      "Grunt support for VS Code",
+      "Gulp support for VSCode",
+      ".ipynb Support",
+      "Jake support for VS Code",
+      "JavaScript Debugger",
+      "JavaScript Debugger Companion Extension",
+      "Merge Conflict",
+      "Mermaid Markdown Features",
+      "Microsoft Account",
+      "NPM support for VS Code",
+      "PDF Preview",
+      "Reference Search View",
+      "Search Result",
+      "Simple Browser",
+      "Terminal Suggest for VS Code",
+      "Local Tunnel Port Forwarding",
+      "",
+      "",
+      "",
+      "Table Visualizer for JavaScript Profiles",
+      ""
+    ],
+    "markdownEnumDescriptions": [
+      "None",
+      "Provides rich language support for JSON files.",
+      "Provides rich language support for CSS, LESS and SCSS files.",
+      "Provides rich language support for HTML and Handlebar files",
+      "Provides rich language support for Markdown.",
+      "Adds math support to Markdown in notebooks.",
+      "Provides rich language support for PHP files.",
+      "Provides rich language support for JavaScript and TypeScript.",
+      "Provides capabilities (advanced IntelliSense, auto-fixing) in configuration files like settings, launch, and extension recommendation files.",
+      "Helper for auto-attach feature when node-debug extensions are not active.",
+      "Open URI in browser if server under debugging is ready.",
+      "",
+      "Emmet support for VS Code",
+      "Provides linting capabilities for authoring extensions.",
+      "Git SCM Integration",
+      "Git static contributions and pickers.",
+      "GitHub features for VS Code",
+      "GitHub Authentication Provider",
+      "Extension to add Grunt capabilities to VS Code.",
+      "Extension to add Gulp capabilities to VSCode.",
+      "Provides basic support for opening and reading Jupyter's .ipynb notebook files",
+      "Extension to add Jake capabilities to VS Code.",
+      "An extension for debugging Node.js programs and Chrome.",
+      "Companion extension to js-debug that provides capability for remote debugging",
+      "Highlighting and commands for inline merge conflicts.",
+      "Adds Mermaid diagram support to built-in chats, Markdown previews, and notebooks.",
+      "Microsoft authentication provider",
+      "Extension to add task support for npm scripts.",
+      "Provides a built-in preview for PDF files.",
+      "Reference Search results as separate, stable view in the sidebar",
+      "Provides syntax highlighting and language features for tabbed search results.",
+      "A very basic built-in webview for displaying web content.",
+      "Extension to add terminal completions for zsh, bash, and fish terminals.",
+      "Allows forwarding local ports to be accessible over the internet.",
+      "API tests for VS Code",
+      "Colorize performance tests for VS Code",
+      "Colorize tests for VS Code",
+      "Text visualizer for profiles taken from the JavaScript debugger",
+      "Test resolver for VS Code"
+    ],
+    "restricted": false,
+    "scope": 6,
+    "section": {
+      "id": "editor",
+      "order": 5,
+      "title": "Editor"
+    },
+    "type": [
+      "string",
+      "null"
+    ]
+  },
+  "extensions.autoRestart": null,
+  "notebook.codeActionsOnSave": {
+    "additionalProperties": {
+      "enum": [
+        "explicit",
+        "never",
+        true,
+        false
+      ],
+      "type": [
+        "string",
+        "boolean"
+      ]
+    },
+    "default": {},
+    "markdownDescription": "Run a series of Code Actions for a notebook on save. Code Actions must be specified and the editor must not be shutting down. When `#files.autoSave#` is set to `afterDelay`, Code Actions will only be run when the file is saved explicitly. Example: `\"notebook.source.organizeImports\": \"explicit\"`",
+    "oneOf": [
+      {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    ],
+    "properties": {
+      "source.sort.json": {
+        "default": "explicit",
+        "description": "Controls whether 'source.sort.json' actions should be run on file save.",
+        "enum": [
+          "explicit",
+          "never",
+          true,
+          false
+        ],
+        "enumDescriptions": [
+          "Triggers Code Actions only when explicitly saved.",
+          "Never triggers Code Actions on save.",
+          "Triggers Code Actions only when explicitly saved. This value will be deprecated in favor of \"explicit\".",
+          "Triggers Code Actions only when explicitly saved. This value will be deprecated in favor of \"never\"."
+        ],
+        "type": [
+          "string",
+          "boolean"
+        ]
+      }
+    },
+    "restricted": false,
+    "scope": 6,
+    "section": {
+      "id": "editor",
+      "order": 5,
+      "title": "Editor"
+    },
+    "type": "object"
+  },
+  "notebook.defaultFormatter": {
+    "default": null,
+    "description": "Defines a default notebook formatter which takes precedence over all other formatter settings. Must be the identifier of an extension contributing a formatter.",
+    "enum": [
+      null,
+      "vscode.json-language-features",
+      "vscode.css-language-features",
+      "vscode.html-language-features",
+      "vscode.markdown-language-features",
+      "vscode.markdown-math",
+      "vscode.php-language-features",
+      "vscode.typescript-language-features",
+      "vscode.configuration-editing",
+      "vscode.debug-auto-launch",
+      "vscode.debug-server-ready",
+      "vscode-gpui.dump-core-settings",
+      "vscode.emmet",
+      "vscode.extension-editing",
+      "vscode.git",
+      "vscode.git-base",
+      "vscode.github",
+      "vscode.github-authentication",
+      "vscode.grunt",
+      "vscode.gulp",
+      "vscode.ipynb",
+      "vscode.jake",
+      "ms-vscode.js-debug",
+      "ms-vscode.js-debug-companion",
+      "vscode.merge-conflict",
+      "vscode.mermaid-markdown-features",
+      "vscode.microsoft-authentication",
+      "vscode.npm",
+      "vscode.pdf-preview",
+      "vscode.references-view",
+      "vscode.search-result",
+      "vscode.simple-browser",
+      "vscode.terminal-suggest",
+      "vscode.tunnel-forwarding",
+      "vscode.vscode-api-tests",
+      "vscode.vscode-colorize-perf-tests",
+      "vscode.vscode-colorize-tests",
+      "ms-vscode.vscode-js-profile-table",
+      "vscode.vscode-test-resolver"
+    ],
+    "enumItemLabels": [
+      "None",
+      "JSON Language Features",
+      "CSS Language Features",
+      "HTML Language Features",
+      "Markdown Language Features",
+      "Markdown Math",
+      "PHP Language Features",
+      "JavaScript and TypeScript Language Features",
+      "Configuration Editing",
+      "Node Debug Auto-attach",
+      "Server Ready Action",
+      "",
+      "Emmet",
+      "Extension Authoring",
+      "Git",
+      "Git Base",
+      "GitHub",
+      "GitHub Authentication",
+      "Grunt support for VS Code",
+      "Gulp support for VSCode",
+      ".ipynb Support",
+      "Jake support for VS Code",
+      "JavaScript Debugger",
+      "JavaScript Debugger Companion Extension",
+      "Merge Conflict",
+      "Mermaid Markdown Features",
+      "Microsoft Account",
+      "NPM support for VS Code",
+      "PDF Preview",
+      "Reference Search View",
+      "Search Result",
+      "Simple Browser",
+      "Terminal Suggest for VS Code",
+      "Local Tunnel Port Forwarding",
+      "",
+      "",
+      "",
+      "Table Visualizer for JavaScript Profiles",
+      ""
+    ],
+    "markdownEnumDescriptions": [
+      "None",
+      "Provides rich language support for JSON files.",
+      "Provides rich language support for CSS, LESS and SCSS files.",
+      "Provides rich language support for HTML and Handlebar files",
+      "Provides rich language support for Markdown.",
+      "Adds math support to Markdown in notebooks.",
+      "Provides rich language support for PHP files.",
+      "Provides rich language support for JavaScript and TypeScript.",
+      "Provides capabilities (advanced IntelliSense, auto-fixing) in configuration files like settings, launch, and extension recommendation files.",
+      "Helper for auto-attach feature when node-debug extensions are not active.",
+      "Open URI in browser if server under debugging is ready.",
+      "",
+      "Emmet support for VS Code",
+      "Provides linting capabilities for authoring extensions.",
+      "Git SCM Integration",
+      "Git static contributions and pickers.",
+      "GitHub features for VS Code",
+      "GitHub Authentication Provider",
+      "Extension to add Grunt capabilities to VS Code.",
+      "Extension to add Gulp capabilities to VSCode.",
+      "Provides basic support for opening and reading Jupyter's .ipynb notebook files",
+      "Extension to add Jake capabilities to VS Code.",
+      "An extension for debugging Node.js programs and Chrome.",
+      "Companion extension to js-debug that provides capability for remote debugging",
+      "Highlighting and commands for inline merge conflicts.",
+      "Adds Mermaid diagram support to built-in chats, Markdown previews, and notebooks.",
+      "Microsoft authentication provider",
+      "Extension to add task support for npm scripts.",
+      "Provides a built-in preview for PDF files.",
+      "Reference Search results as separate, stable view in the sidebar",
+      "Provides syntax highlighting and language features for tabbed search results.",
+      "A very basic built-in webview for displaying web content.",
+      "Extension to add terminal completions for zsh, bash, and fish terminals.",
+      "Allows forwarding local ports to be accessible over the internet.",
+      "API tests for VS Code",
+      "Colorize performance tests for VS Code",
+      "Colorize tests for VS Code",
+      "Text visualizer for profiles taken from the JavaScript debugger",
+      "Test resolver for VS Code"
+    ],
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "notebook",
+      "order": 100,
+      "title": "Notebook"
+    },
+    "type": [
+      "string",
+      "null"
+    ]
+  },
+  "terminal.integrated.shellIntegration.environmentReporting": {
+    "default": false,
+    "markdownDescription": "Controls whether to report the shell environment, enabling its use in features such as `#terminal.integrated.suggest.enabled#`. This may cause a slowdown when printing your shell's prompt.",
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "terminal",
+      "order": 100,
+      "title": "Integrated Terminal"
+    },
+    "type": "boolean"
+  },
+  "window.menuStyle": {
+    "agentsWindow": {
+      "default": "custom"
+    },
+    "default": "native",
+    "enum": [
+      "custom",
+      "native",
+      "inherit"
+    ],
+    "markdownDescription": "Adjust the context menu appearances to either be native by the OS, custom, or inherited from the title bar style defined in `#window.titleBarStyle#`.",
+    "markdownEnumDescriptions": [
+      "Use the custom context menu.",
+      "Use the native context menu.",
+      "Matches the context menu style to the title bar style defined in `#window.titleBarStyle#`."
+    ],
+    "restricted": false,
+    "scope": 1,
+    "section": {
+      "id": "window",
+      "order": 8,
+      "title": "Window"
+    },
+    "type": "string"
+  },
+  "workbench.browser.enableRemoteProxy": {
+    "default": false,
+    "experiment": {
+      "mode": "startup"
+    },
+    "markdownDescription": "When enabled, browser requests in remote workspaces, and for agent sessions on remote agent hosts, are proxied through the remote connection. This allows web pages to access resources available on the remote host. Browsers using global storage always use the local network.",
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "workbench",
+      "order": 7,
+      "title": "Workbench"
+    },
+    "tags": [
+      "experimental",
+      "onExP"
+    ],
+    "type": "boolean"
+  },
+  "workbench.settings.alwaysShowAdvancedSettings": {
+    "default": false,
+    "description": "Controls whether advanced settings are always shown in the settings editor without requiring the `@tag:advanced` filter.",
+    "restricted": false,
+    "scope": 4,
+    "section": {
+      "id": "workbench",
+      "order": 7,
+      "title": "Workbench"
+    },
+    "type": "boolean"
+  }
+}

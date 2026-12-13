@@ -1,0 +1,8 @@
+*
+!README.md
+!port/assets/icon.png
+!port/assets/screenshot.png
+!site
+site/node_modules
+site/out
+site/.tanstack

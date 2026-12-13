@@ -1,0 +1,28 @@
+#!/bin/sh
+# AppRun of the AppImage (port/tools/linux/appimage fills in @@NAME@@, the executable). The image bundles no library, so
+# when the system lacks one the binary links to, the dynamic loader exits with 127 before any of the app's code runs
+# and says so on stderr, which a double-click in a file manager shows nowhere (rscode#248). This names the missing
+# libraries in a dialog. It waits for the app instead of exec'ing it, as upstream's resources/linux/bin/code.sh does,
+# to read its exit code; ldd runs only after a 127.
+app="${APPDIR:-$(dirname "$0")}/@@NAME@@"
+"$app" "$@"
+code=$?
+[ "$code" -eq 127 ] || exit "$code"
+missing=$(ldd "$app" 2>/dev/null | sed -n 's/^[[:space:]]*\([^[:space:]]*\) => not found$/  \1/p')
+[ -n "$missing" ] || exit "$code"
+message="RSCode cannot start: these libraries are missing:
+$missing
+Install the packages that provide them. RSCode needs WebKitGTK 4.1, GTK 3 and OpenSSL 3:
+  Ubuntu, Debian: sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64 libssl3t64
+  Fedora: sudo dnf install webkit2gtk4.1 gtk3 'libssl.so.3()(64bit)'"
+printf '%s\n' "$message" >&2
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --error --title=RSCode --no-markup --text="$message"
+  elif command -v kdialog >/dev/null 2>&1; then
+    kdialog --title RSCode --error "$message"
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send --urgency=critical RSCode "$message"
+  fi
+fi
+exit "$code"
