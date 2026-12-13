@@ -150,6 +150,14 @@ fn run_probe(
     result
 }
 
+fn ext_registry(extensions: &[exthost::scan::ScannedExtension]) -> Registry {
+    let pairs: Vec<(&str, &serde_json::Value)> = extensions
+        .iter()
+        .map(|ext| (ext.id.as_str(), &*ext.description))
+        .collect();
+    Registry::with_extensions(&pairs)
+}
+
 pub fn run_android_feature_tests(
     app_root: &Path,
     user_data: &Path,
@@ -316,7 +324,7 @@ pub fn run_android_feature_tests(
             let lang_count = languages.ids().len();
             let rs_lang = languages.language_of(Path::new("main.rs"), "").to_owned();
             let ts_lang = languages.language_of(Path::new("app.ts"), "").to_owned();
-            let settings = Settings::load(Registry::with_extensions(&cached_builtins), user_data.join("User"), None);
+            let settings = Settings::load(ext_registry(&cached_builtins), user_data.join("User"), None);
             let sample = vec![
                 "function greet(name: string): string {".to_owned(),
                 "  return `Hello, ${name}!`;".to_owned(),
@@ -356,7 +364,7 @@ pub fn run_android_feature_tests(
         &mut on_progress,
         || {
             let languages = Languages::new(&cached_builtins);
-            let settings = Settings::load(Registry::with_extensions(&cached_builtins), user_data.join("User"), None);
+            let settings = Settings::load(ext_registry(&cached_builtins), user_data.join("User"), None);
             let doc = editor::TextDocument::untitled(
                 Path::new("probe.rs"),
                 "fn main() {\n    println!(\"hi\");\n}\n",
@@ -366,9 +374,9 @@ pub fn run_android_feature_tests(
             );
             let orig = vec!["line 1".to_owned(), "line 2".to_owned(), "line 3".to_owned()];
             let modified = vec!["line 1".to_owned(), "line two".to_owned(), "line 3".to_owned()];
-            let computed = diff::computer::compute_diff(&orig, &modified, diff::computer::DiffOptions::default());
-            let valid = diff::computer::verify_lines_diff(&computed, &orig, &modified, false);
-            if doc.lines.len() < 3 || computed.changes.len() != 1 || !matches!(valid, diff::computer::Validity::Valid) {
+            let computed = diff::compute_diff(&orig, &modified, diff::DiffOptions::default());
+            let valid = diff::verify_lines_diff(&computed, &orig, &modified, false);
+            if doc.lines.len() < 3 || computed.changes.len() != 1 || !matches!(valid, diff::Validity::Valid) {
                 return Err(format!(
                     "editor/diff check failed: lines={}, changes={}, validity={valid:?}",
                     doc.lines.len(),
@@ -388,7 +396,7 @@ pub fn run_android_feature_tests(
         "Settings Registry & Default Keybindings",
         &mut on_progress,
         || {
-            let registry = Registry::with_extensions(&cached_builtins);
+            let registry = ext_registry(&cached_builtins);
             let settings = Settings::load(registry, user_data.join("User"), None);
             let font_size = settings.get_value(Some("editor.fontSize"), &Overrides::default());
             let bindings = keybindings::default_keybindings(&cached_builtins);
@@ -449,13 +457,12 @@ pub fn run_android_feature_tests(
             let mut exit_code = None;
             let deadline = Instant::now() + Duration::from_secs(5);
             while Instant::now() < deadline {
-                match rx.try_next() {
-                    Ok(Some(PtyEvent::Data(bytes))) => output.extend_from_slice(&bytes),
-                    Ok(Some(PtyEvent::Exit(code))) => {
+                match rx.try_recv() {
+                    Ok(PtyEvent::Data(bytes)) => output.extend_from_slice(&bytes),
+                    Ok(PtyEvent::Exit(code)) => {
                         exit_code = code;
                         break;
                     }
-                    Ok(None) => break,
                     Err(_) => std::thread::sleep(Duration::from_millis(20)),
                 }
             }
