@@ -270,8 +270,13 @@ fn run_extension_host(
     perf::mark("code/willStartExtensionHost");
     if let Err(error) = session.start(&extensions, workspace.as_ref().map(|workspace| workspace_data(&init, workspace))) {
         #[cfg(target_os = "android")]
-        for entry in &session.log.console {
-            let _ = status.unbounded_send(format!("host log: {entry}"));
+        {
+            for entry in &session.log.console {
+                let _ = status.unbounded_send(format!("host log: {entry}"));
+            }
+            for line in session.host.stderr_tail() {
+                let _ = status.unbounded_send(format!("host output: {line}"));
+            }
         }
         return Err(error);
     }

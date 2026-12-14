@@ -85,13 +85,10 @@ jobs:
       - name: Package Android assets
         run: bash port/tools/package-android-assets.sh
 
-      - name: Smoke-test extension host bundle on Node 18.20.4
+      - name: Smoke-test extension host bundle on Node 24
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/node18.tar.xz" https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz
-          tar xJf "$RUNNER_TEMP/node18.tar.xz" -C "$RUNNER_TEMP"
-          NODE18="$RUNNER_TEMP/node-v18.20.4-linux-x64/bin/node"
-          "$NODE18" -v
-          "$NODE18" -e '
+          node -v
+          node -e '
           const net = require("node:net");
           const { spawn } = require("node:child_process");
           const fs = require("node:fs");
@@ -293,14 +290,14 @@ jobs:
                     console.error("$startExtensionHost failed:", msg);
                     srv.close(); child.kill(); process.exit(1);
                   }
-                  console.log(`Node 18.20.4 $startExtensionHost OK (${descriptions.length} extensions)`);
+                  console.log(`Node 24 $startExtensionHost OK (${descriptions.length} extensions)`);
                   latencyReq = sendReq("ExtHostExtensionService", "$test_latency", [7]);
                 } else if (msg.req === latencyReq && msg.type.startsWith("Reply")) {
                   if (msg.type !== "ReplyOkJson" || msg.value !== 7) {
                     console.error("$test_latency(7) unexpected reply:", msg);
                     srv.close(); child.kill(); process.exit(1);
                   }
-                  console.log("Node 18.20.4 $test_latency(7) = 7 OK");
+                  console.log("Node 24 $test_latency(7) = 7 OK");
                   srv.close(); child.kill(); process.exit(0);
                 }
               }
@@ -312,11 +309,11 @@ jobs:
               env: { ...process.env, VSCODE_EXTHOST_IPC_HOOK: sock, VSCODE_HANDLES_UNCAUGHT_ERRORS: "true", DO_NOT_TRACK: "1" },
               stdio: ["ignore", "inherit", "inherit"],
             });
-            child.on("exit", (code) => { console.error("Node 18 exthost exited early:", code); process.exit(code || 1); });
+            child.on("exit", (code) => { console.error("Node 24 exthost exited early:", code); process.exit(code || 1); });
           });
-          setTimeout(() => { console.error("Node 18 exthost smoke test timed out waiting for $startExtensionHost/$test_latency"); if (child) child.kill(); process.exit(2); }, 20000);
+          setTimeout(() => { console.error("Node 24 exthost smoke test timed out waiting for $startExtensionHost/$test_latency"); if (child) child.kill(); process.exit(2); }, 20000);
           '
-          "$NODE18" -e '
+          node -e '
           const fs = require("node:fs");
           const path = require("node:path");
           const exts = "android/app/src/main/assets/app/extensions";
@@ -377,38 +374,13 @@ jobs:
             cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNILIBS/libc++_shared.so"
           fi
 
-          # Bundle nodejs-mobile v18.20.4 (libnode.so) and compile PIE child-process launcher libnode_runner.so.
-          curl -fsSL -o "$RUNNER_TEMP/nodejs-mobile.zip" \
-            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
-          unzip -q "$RUNNER_TEMP/nodejs-mobile.zip" -d "$RUNNER_TEMP/nodejs-mobile"
-          LIBNODE_PATH="$(find "$RUNNER_TEMP/nodejs-mobile" -path '*/arm64-v8a/libnode.so' | head -n 1)"
-          NODE_H_PATH="$(find "$RUNNER_TEMP/nodejs-mobile" -name 'node.h' | head -n 1)"
-          if [[ -z "$LIBNODE_PATH" || -z "$NODE_H_PATH" ]]; then
-            echo "ERROR: libnode.so or node.h not found in nodejs-mobile archive"
-            find "$RUNNER_TEMP/nodejs-mobile" -maxdepth 4
-            exit 1
-          fi
-          NODE_LIB_DIR="$(dirname "$LIBNODE_PATH")"
-          NODE_INCLUDE_DIR="$(dirname "$NODE_H_PATH")"
-          cat <<'EOF' > "$RUNNER_TEMP/node_runner.cpp"
-          #include <node.h>
-          int main(int argc, char* argv[]) {
-              return node::Start(argc, argv);
-          }
-          EOF
-          "$TOOLCHAIN/bin/aarch64-linux-android28-clang++" -O2 -fPIE -pie \
-            -I"$NODE_INCLUDE_DIR" \
-            "$RUNNER_TEMP/node_runner.cpp" \
-            -L"$NODE_LIB_DIR" -lnode -Wl,-rpath,'$ORIGIN' -lc++_shared \
-            -o "$JNILIBS/libnode_runner.so"
-          cp "$LIBNODE_PATH" "$JNILIBS/libnode.so"
-          cp "$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNILIBS/libc++_shared.so"
-          "$TOOLCHAIN/bin/llvm-strip" --strip-debug "$JNILIBS/libnode_runner.so" || true
-          echo "=== libnode_runner.so dynamic deps ==="
-          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode_runner.so" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+          # Fetch Termux signed ARM64 Bionic Node 24 LTS (libnode.so + transitive usr/lib + CA bundle),
+          # modeled on VSCodroid's download-node.sh + patch-default-shell.py.
+          READELF="$TOOLCHAIN/bin/llvm-readelf" python3 port/tools/fetch-android-node.py
           echo "=== libnode.so dynamic deps ==="
-          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode.so" | grep -E 'NEEDED|SONAME' || true
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode.so" | grep -E 'NEEDED|RUNPATH|RPATH' || true
           ls -lh "$JNILIBS"
+          ls -lh android/app/src/main/assets/app/usr/lib
 
       - name: Build Debug APK
         working-directory: android

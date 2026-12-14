@@ -76,13 +76,13 @@ pub enum Runtime {
 
 impl Runtime {
     /// The runtime next to the running executable (RSCode.app ships bun in Contents/MacOS), else the one on PATH.
-    /// On Android, resolves `libnode_runner.so` inside the app's native library directory (`extractNativeLibs="true"`).
+    /// On Android, resolves `libnode.so` (standalone Termux Node 24 LTS ELF) inside the app's native library directory.
     pub fn executable(self) -> PathBuf {
         #[cfg(target_os = "android")]
         {
             let _ = self;
             if let Some(dir) = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR") {
-                let candidate = PathBuf::from(dir).join("libnode_runner.so");
+                let candidate = PathBuf::from(dir).join("libnode.so");
                 if candidate.is_file() {
                     return candidate;
                 }
@@ -102,12 +102,65 @@ impl Runtime {
     }
 
     fn runtime_args(self) -> &'static [&'static str] {
+        #[cfg(target_os = "android")]
+        {
+            let _ = self;
+            &["--max-old-space-size=512"]
+        }
+        #[cfg(not(target_os = "android"))]
         match self {
             // Node 22.10+ resolves require() of ESM-only packages through "module-sync" (git needs file-type); Bun 1.4.5 only with the flag.
             Runtime::Bun => &["--conditions=module-sync"],
             Runtime::Node => &[],
         }
     }
+}
+
+/// Applies Android runtime environment variables (`LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `PATH`, `LANG`)
+/// for the bundled Termux Node 24 LTS binary (`libnode.so` + `assets/app/usr/lib`).
+#[cfg(target_os = "android")]
+pub fn apply_android_node_env(command: &mut Command, app_root: Option<&Path>) {
+    let native_dir = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR").map(PathBuf::from);
+    let root = app_root
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("RSCODE_ANDROID_APP_ROOT").map(PathBuf::from));
+
+    let mut ld_parts: Vec<PathBuf> = Vec::new();
+    if let Some(ref root) = root {
+        let usr_lib = root.join("usr/lib");
+        if usr_lib.is_dir() {
+            // Put bundled Termux libs first so libnode.so binds its matching libc++_shared/ICU/OpenSSL.
+            ld_parts.push(usr_lib);
+        }
+        let cert_file = root.join("usr/etc/tls/cert.pem");
+        if cert_file.is_file() {
+            command.env("SSL_CERT_FILE", &cert_file);
+        }
+        let cert_dir = root.join("usr/etc/tls");
+        if cert_dir.is_dir() {
+            command.env("SSL_CERT_DIR", &cert_dir);
+        }
+    }
+    if let Some(ref native) = native_dir {
+        ld_parts.push(native.clone());
+        let path_val = match std::env::var("PATH") {
+            Ok(existing) if !existing.is_empty() => format!("{}:{existing}:/system/bin", native.display()),
+            _ => format!("{}:/system/bin", native.display()),
+        };
+        command.env("PATH", path_val);
+    }
+    if !ld_parts.is_empty() {
+        let joined = ld_parts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(":");
+        command.env("LD_LIBRARY_PATH", joined);
+    }
+    if std::env::var_os("LANG").is_none() {
+        command.env("LANG", "en_US.UTF-8");
+    }
+    command.env("NODE_NO_WARNINGS", "1");
 }
 
 /// One-byte messages of extensionHostProtocol.ts.
@@ -206,6 +259,7 @@ pub struct ExtensionHost {
     writer: Arc<Mutex<WriterState>>,
     incoming: Receiver<Incoming>,
     socket_path: PathBuf,
+    stderr_lines: Arc<Mutex<Vec<String>>>,
 }
 
 pub struct HostOptions<'a> {
@@ -236,8 +290,10 @@ impl ExtensionHost {
 
         let mut command = Command::new(options.runtime.executable());
         #[cfg(target_os = "android")]
-        if let Some(dir) = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR") {
-            command.env("LD_LIBRARY_PATH", dir);
+        {
+            let derived_root = options.entry.parent().and_then(Path::parent);
+            apply_android_node_env(&mut command, derived_root);
+            command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         }
         command
             .args(options.runtime.runtime_args())
@@ -251,17 +307,48 @@ impl ExtensionHost {
             .envs(options.extra_env);
         hide_console(&mut command);
         let mut child = command.spawn()?;
+        let stderr_lines = Arc::new(Mutex::new(Vec::new()));
+        #[cfg(target_os = "android")]
+        {
+            if let Some(stderr) = child.stderr.take() {
+                spawn_pipe_drainer("exthost-stderr", stderr, stderr_lines.clone());
+            }
+            if let Some(stdout) = child.stdout.take() {
+                spawn_pipe_drainer("exthost-stdout", stdout, stderr_lines.clone());
+            }
+        }
 
-        let stream = accept_with_timeout(&mut listener, &mut child, Duration::from_secs(30))?;
+        let stream = match accept_with_timeout(&mut listener, &mut child, Duration::from_secs(30)) {
+            Ok(stream) => stream,
+            Err(err) => {
+                let tail = format_stderr_tail(&stderr_lines);
+                if tail.is_empty() {
+                    return Err(err);
+                }
+                anyhow::bail!("{err}; output: {tail}");
+            }
+        };
         let reader_stream = stream.try_clone()?;
         let writer = Arc::new(Mutex::new(WriterState { stream, outgoing_id: 0, incoming_id: 0 }));
         let Inbox { sender, receiver: incoming } = options.inbox;
         spawn_reader(reader_stream, writer.clone(), sender);
 
-        let host = ExtensionHost { child, writer, incoming, socket_path };
-        host.expect_one_byte(MESSAGE_READY)?;
+        let host = ExtensionHost { child, writer, incoming, socket_path, stderr_lines };
+        if let Err(err) = host.expect_one_byte(MESSAGE_READY) {
+            let tail = host.stderr_tail().join(" | ");
+            if tail.is_empty() {
+                return Err(err);
+            }
+            anyhow::bail!("{err}; output: {tail}");
+        }
         host.send(serde_json::to_vec(init_data)?);
-        host.expect_one_byte(MESSAGE_INITIALIZED)?;
+        if let Err(err) = host.expect_one_byte(MESSAGE_INITIALIZED) {
+            let tail = host.stderr_tail().join(" | ");
+            if tail.is_empty() {
+                return Err(err);
+            }
+            anyhow::bail!("{err}; output: {tail}");
+        }
         Ok(host)
     }
 
@@ -299,6 +386,14 @@ impl ExtensionHost {
         self.send(vec![MESSAGE_TERMINATE]);
     }
 
+    /// Recent stderr/stdout lines captured from the child process (populated on Android).
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr_lines
+            .lock()
+            .map(|lines| lines.clone())
+            .unwrap_or_default()
+    }
+
     /// A host that never sends anything, over a socket pair whose other end is `peer`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn silent(inbox: Inbox) -> (Self, Stream) {
@@ -309,7 +404,7 @@ impl ExtensionHost {
         // Windows has no sleep command: ping waits a second between its 61 echoes.
         let child = if cfg!(windows) { Command::new("ping").args(["-n", "61", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn() } else { Command::new("sleep").arg("60").spawn() };
         let child = child.unwrap();
-        (ExtensionHost { child, writer, incoming, socket_path: PathBuf::new() }, peer)
+        (ExtensionHost { child, writer, incoming, socket_path: PathBuf::new(), stderr_lines: Arc::new(Mutex::new(Vec::new())) }, peer)
     }
 }
 
@@ -401,4 +496,31 @@ fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(target_os = "android")]
+fn spawn_pipe_drainer<R: Read + Send + 'static>(name: &str, reader: R, sink: Arc<Mutex<Vec<String>>>) {
+    use std::io::BufRead;
+    let _ = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let mut buf = std::io::BufReader::new(reader);
+        let mut line = String::new();
+        while buf.read_line(&mut line).unwrap_or(0) > 0 {
+            let trimmed = line.trim_end().to_owned();
+            if !trimmed.is_empty() {
+                if let Ok(mut lines) = sink.lock() {
+                    if lines.len() >= 64 {
+                        lines.remove(0);
+                    }
+                    lines.push(trimmed);
+                }
+            }
+            line.clear();
+        }
+    });
+}
+
+fn format_stderr_tail(sink: &Arc<Mutex<Vec<String>>>) -> String {
+    sink.lock()
+        .map(|lines| lines.join(" | "))
+        .unwrap_or_default()
 }

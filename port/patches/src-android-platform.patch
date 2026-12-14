@@ -1,0 +1,24 @@
+diff --git a/src/vs/base/common/platform.ts b/src/vs/base/common/platform.ts
+--- a/src/vs/base/common/platform.ts
++++ b/src/vs/base/common/platform.ts
+@@ -75,7 +75,8 @@
+ if (typeof nodeProcess === 'object') {
+ 	_isWindows = (nodeProcess.platform === 'win32');
+ 	_isMacintosh = (nodeProcess.platform === 'darwin');
+-	_isLinux = (nodeProcess.platform === 'linux');
++	// Android Node.js reports process.platform === 'android'; treat it as Linux (VSCodroid 0001).
++	_isLinux = (nodeProcess.platform === 'linux' || nodeProcess.platform === 'android');
+ 	_isLinuxSnap = _isLinux && !!nodeProcess.env['SNAP'] && !!nodeProcess.env['SNAP_REVISION'];
+ 	_isElectron = isElectronProcess;
+ 	_isCI = !!nodeProcess.env['CI'] || !!nodeProcess.env['BUILD_ARTIFACTSTAGINGDIRECTORY'] || !!nodeProcess.env['GITHUB_WORKSPACE'];
+diff --git a/src/vs/platform/environment/node/userDataPath.ts b/src/vs/platform/environment/node/userDataPath.ts
+--- a/src/vs/platform/environment/node/userDataPath.ts
++++ b/src/vs/platform/environment/node/userDataPath.ts
+@@ -91,6 +91,7 @@
+ 		case 'darwin':
+ 			appDataPath = join(homedir(), 'Library', 'Application Support');
+ 			break;
++		case 'android':
+ 		case 'linux':
+ 			appDataPath = process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config');
+ 			break;

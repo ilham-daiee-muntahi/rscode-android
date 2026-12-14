@@ -811,8 +811,9 @@ pub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "da
 pub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "linux-arm64" } else { "linux-x64" };
 #[cfg(target_os = "windows")]
 pub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "win32-arm64" } else { "win32-x64" };
+// Open VSX publishes musl builds as alpine-arm64 (and universal/undefined); glibc linux-arm64 binaries die with SIGSYS on Android (VSCodroid 0009).
 #[cfg(target_os = "android")]
-pub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "android-arm64" } else { "android-x64" };
+pub const CURRENT_TARGET_PLATFORM: &str = if cfg!(target_arch = "aarch64") { "alpine-arm64" } else { "alpine-x64" };
 pub const UNDEFINED: &str = "undefined";
 pub const UNIVERSAL: &str = "universal";
 pub const UNKNOWN: &str = "unknown";

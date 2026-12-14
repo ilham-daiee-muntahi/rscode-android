@@ -417,6 +417,15 @@ mod imp {
             // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
             unsafe { std::env::set_var("RSCODE_ANDROID_NATIVE_LIB_DIR", &native_lib_raw) };
         }
+        if !app_root.as_os_str().is_empty() {
+            // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
+            unsafe { std::env::set_var("RSCODE_ANDROID_APP_ROOT", &app_root) };
+        }
+        if !home_dir.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(&home_dir);
+            // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
+            unsafe { std::env::set_var("HOME", &home_dir) };
+        }
 
         let _ = APP_PATHS.set((app_root.clone(), user_data.clone()));
 

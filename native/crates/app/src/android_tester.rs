@@ -662,44 +662,48 @@ pub fn run_android_feature_tests(
         },
     ));
 
-    // 12. Embedded Node.js 18 Extension Host (handshake + $startExtensionHost + $test_latency with all built-ins)
+    // 12. Embedded Node.js 24 LTS Extension Host (handshake + $startExtensionHost + $test_latency with all built-ins)
     let builtins_for_exthost = cached_builtins.clone();
     probes.push(run_probe(
         "exthost_nodejs_runtime",
-        "Embedded Node.js 18 Extension Host",
+        "Embedded Node.js 24 LTS Extension Host",
         &mut on_progress,
         || {
             let native_dir = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR")
                 .map(PathBuf::from)
                 .ok_or_else(|| "RSCODE_ANDROID_NATIVE_LIB_DIR not set".to_owned())?;
-            let runner = native_dir.join("libnode_runner.so");
-            let libnode = native_dir.join("libnode.so");
-            if !runner.is_file() || !libnode.is_file() {
+            let node_bin = native_dir.join("libnode.so");
+            let usr_lib = app_root.join("usr/lib");
+            if !node_bin.is_file() {
                 return Err(format!(
-                    "missing Node binaries in {} (runner={}, libnode={})",
-                    native_dir.display(),
-                    runner.is_file(),
-                    libnode.is_file()
+                    "missing Node binary {} (usr_lib exists={})",
+                    node_bin.display(),
+                    usr_lib.is_dir()
                 ));
             }
-            let ver_out = Command::new(&runner)
-                .arg("-v")
-                .env("LD_LIBRARY_PATH", &native_dir)
+            let mut ver_cmd = Command::new(&node_bin);
+            ver_cmd.args([
+                "-e",
+                "const cp=require('child_process'); console.log(process.version + ' icu=' + (typeof Intl?.Segmenter) + ' ws=' + (typeof globalThis.WebSocket) + ' sh=' + cp.execSync('echo ok').toString().trim())",
+            ]);
+            #[cfg(target_os = "android")]
+            exthost::apply_android_node_env(&mut ver_cmd, Some(app_root));
+            let ver_out = ver_cmd
                 .output()
-                .map_err(|e| format!("exec {} -v failed: {e}", runner.display()))?;
+                .map_err(|e| format!("exec {} failed: {e}", node_bin.display()))?;
             if !ver_out.status.success() {
                 return Err(format!(
-                    "libnode_runner.so -v exited {}: stdout={} stderr={}",
+                    "libnode.so exited {}: stdout={} stderr={}",
                     ver_out.status,
                     String::from_utf8_lossy(&ver_out.stdout),
                     String::from_utf8_lossy(&ver_out.stderr)
                 ));
             }
-            let node_version = String::from_utf8_lossy(&ver_out.stdout).trim().to_owned();
+            let node_info = String::from_utf8_lossy(&ver_out.stdout).trim().to_owned();
 
             let entry = app_root.join("out-exthost/bootstrap-exthost.js");
             if !entry.is_file() {
-                return Err(format!("Node {node_version} works, but missing {}", entry.display()));
+                return Err(format!("Node ({node_info}) works, but missing {}", entry.display()));
             }
             let entry_size = std::fs::metadata(&entry).map(|m| m.len()).unwrap_or(0);
 
@@ -739,9 +743,17 @@ pub fn run_android_feature_tests(
                                     Some(Duration::from_secs(10)),
                                 ) {
                                     Ok(reply) => Ok(format!("{reply:?}")),
-                                    Err(e) => Err(format!("$test_latency failed: {e:#}")),
+                                    Err(e) => Err(format!(
+                                        "$test_latency failed: {e:#}; stderr={:?}; console={:?}",
+                                        session.host.stderr_tail(),
+                                        session.log.console
+                                    )),
                                 },
-                                Err(e) => Err(format!("Session::start({builtins_count} builtins) failed: {e:#}")),
+                                Err(e) => Err(format!(
+                                    "Session::start({builtins_count} builtins) failed: {e:#}; stderr={:?}; console={:?}",
+                                    session.host.stderr_tail(),
+                                    session.log.console
+                                )),
                             }
                         }
                         Err(e) => Err(format!("{e:#}")),
@@ -752,15 +764,17 @@ pub fn run_android_feature_tests(
 
             match rx.recv_timeout(Duration::from_secs(40)) {
                 Ok(Ok(latency_reply)) => Ok((
-                    format!("Node {node_version} + Session::start({builtins_count} builtins) + RPC OK"),
-                    format!("runner={}, entry_bytes={entry_size}, $test_latency(7)={latency_reply}", runner.display()),
+                    format!("Node {node_info} + Session::start({builtins_count} builtins) + RPC OK"),
+                    format!("node={}, entry_bytes={entry_size}, $test_latency(7)={latency_reply}", node_bin.display()),
                 )),
                 Ok(Err(err)) => {
-                    // Run a short direct diagnostic invocation to capture JS stack trace/stderr.
-                    let diag = Command::new(&runner)
+                    let mut diag_cmd = Command::new(&node_bin);
+                    diag_cmd
                         .arg(&entry)
-                        .env("LD_LIBRARY_PATH", &native_dir)
-                        .env("VSCODE_EXTHOST_IPC_HOOK", "/nonexistent/rscode-diag.sock")
+                        .env("VSCODE_EXTHOST_IPC_HOOK", "/nonexistent/rscode-diag.sock");
+                    #[cfg(target_os = "android")]
+                    exthost::apply_android_node_env(&mut diag_cmd, Some(app_root));
+                    let diag = diag_cmd
                         .output()
                         .ok()
                         .map(|o| {
@@ -772,10 +786,10 @@ pub fn run_android_feature_tests(
                             )
                         })
                         .unwrap_or_default();
-                    Err(format!("Node {node_version} ok, but exthost session failed: {err}\n{diag}"))
+                    Err(format!("Node ({node_info}) ok, but exthost session failed: {err}\n{diag}"))
                 }
                 Err(_) => Err(format!(
-                    "Node {node_version} ok, but exthost session timed out after 40s (entry={entry_size} bytes)"
+                    "Node ({node_info}) ok, but exthost session timed out after 40s (entry={entry_size} bytes)"
                 )),
             }
         },
