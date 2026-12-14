@@ -329,6 +329,9 @@ impl AndroidWindowInner {
         }
         drop(renderer_guard);
         *self.raw_window.borrow_mut() = Some(raw);
+        self.draw_retry_count.set(0);
+        self.force_next_render.set(true);
+        self.frame_pending.set(false);
         self.visibility.set(WindowVisibility::Visible);
         self.on_visibility_change
             .with(|cb| cb(WindowVisibility::Visible));
@@ -360,6 +363,7 @@ impl AndroidWindowInner {
             renderer.unconfigure_surface();
         }
         *self.raw_window.borrow_mut() = None;
+        self.frame_pending.set(false);
         self.visibility.set(WindowVisibility::Hidden);
         self.on_visibility_change
             .with(|cb| cb(WindowVisibility::Hidden));
@@ -1020,6 +1024,10 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn draw(&self, scene: &Scene) {
+        // Skip presenting while the Android SurfaceView is detached (background / SAF picker).
+        if self.inner.raw_window.borrow().is_none() {
+            return;
+        }
         let outcome = {
             let mut guard = self.inner.renderer.borrow_mut();
             guard

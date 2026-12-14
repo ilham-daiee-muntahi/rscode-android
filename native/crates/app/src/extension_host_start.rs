@@ -128,6 +128,12 @@ impl Workbench {
                     std::process::exit(code.parse().expect("an exit code"));
                 }
                 eprintln!("{line}");
+                #[cfg(target_os = "android")]
+                if line.starts_with(FAILED_PREFIX) {
+                    log::error!("[exthost] {line}");
+                } else {
+                    log::info!("[exthost] {line}");
+                }
                 // A session that fails after the handshake has lost the host as an exit has (its drop kills the process).
                 if line == EXITED_LINE || (handshake_done && line.starts_with(FAILED_PREFIX)) {
                     let _ = workbench.update_in(cx, |workbench, window, cx| workbench.extension_host_exited(start, window, cx));
@@ -190,7 +196,7 @@ fn run_extension_host(
     workbench_replies: Receiver<(u32, Result<Value, Value>)>,
     inbox: Inbox,
     status: &UnboundedSender<String>,
-    window_closed: &AtomicBool,
+    window_closed: &Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     let WindowState { launch, app_root, extensions, settings, mut storage, workspace_trusted, workspace, development, host_debug, watch_errors } = window_state;
     let user_data = launch.user_data;
@@ -236,7 +242,11 @@ fn run_extension_host(
         }
     };
     let _ = status.unbounded_send(format!("{HANDSHAKE_PREFIX}{}", host.child.id()));
+    if window_closed.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let mut session = Session::new(host);
+    session.set_abort(window_closed.clone());
     let folders: Vec<WorkspaceFolder> = workspace.iter().flat_map(|workspace| workspace.folders.clone()).collect();
     let watched = workspace_watches(&folders, &settings.lock().unwrap());
     session.files = Some(MainThreadFiles::new(&watched, &extensions, settings.clone(), waker.clone(), watch_errors));
@@ -262,8 +272,9 @@ fn run_extension_host(
     perf::mark("code/didStartExtensionHost");
     // A copy of every manifest (3 MB for the built-ins); the loop below runs for the window's life.
     drop(init);
-    // No timeout: a host paused in a debugger answers once it runs on.
-    let reply = session.request("ExtHostExtensionService", "$test_latency", vec![Arg::Json(json!(7))], None)?;
+    // No timeout on desktop (debugger breakpoints); bounded on Android so startup never blocks the session loop.
+    let latency_timeout = if cfg!(target_os = "android") { Some(std::time::Duration::from_secs(15)) } else { None };
+    let reply = session.request("ExtHostExtensionService", "$test_latency", vec![Arg::Json(json!(7))], latency_timeout)?;
     let _ = status.unbounded_send(format!("main -> host: $test_latency(7) = {reply:?}"));
     let _ = status.unbounded_send(format!("host -> main: {} requests so far", session.log.host_calls.values().sum::<u32>()));
     let _ = status.unbounded_send(format!("{ACTIVATED_PREFIX}{}", session.log.activated.join(", ")));

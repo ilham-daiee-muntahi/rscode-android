@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -244,6 +245,8 @@ pub struct Session {
     /// The workbench's handler for the MainThread* requests it answers while the session thread waits.
     pub main_thread: Option<Box<dyn MainThread>>,
     waiting: Waiting,
+    /// Optional cancellation flag set when the owning window closes so pending `request()` calls exit immediately.
+    abort: Option<Arc<AtomicBool>>,
 }
 
 /// The `req` of a `Path::Observed` call's copy, which the workbench answers nothing; the host numbers its requests from 1.
@@ -289,7 +292,17 @@ impl Session {
             forward: None,
             main_thread: None,
             waiting: Waiting::default(),
+            abort: None,
         }
+    }
+
+    /// Registers a flag checked while awaiting RPC replies so window close cancels startup/requests immediately.
+    pub fn set_abort(&mut self, abort: Arc<AtomicBool>) {
+        self.abort = Some(abort);
+    }
+
+    fn is_aborted(&self) -> bool {
+        self.abort.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     /// The calls the workbench makes once the handshake is done (MainThreadConfiguration,
@@ -311,8 +324,9 @@ impl Session {
         let delta = json!({
             "versionId": 1, "toRemove": [], "toAdd": [], "addActivationEvents": {}, "myToRemove": [], "myToAdd": [],
         });
-        // No timeout, as upstream: a host paused at a breakpoint of an eager extension (`--inspect-brk-extensions`) answers once it runs on.
-        match self.request("ExtHostExtensionService", "$startExtensionHost", vec![Arg::Json(delta)], None)? {
+        // No timeout on desktop (debugger breakpoints); bounded on Android so startup never stalls relaunch/installs.
+        let start_timeout = if cfg!(target_os = "android") { Some(Duration::from_secs(30)) } else { None };
+        match self.request("ExtHostExtensionService", "$startExtensionHost", vec![Arg::Json(delta)], start_timeout)? {
             CallResult::Ok(_) => Ok(()),
             CallResult::Err(error) => anyhow::bail!("ExtHostExtensionService.$startExtensionHost failed: {}", error.unwrap_or(Value::Null)),
         }
@@ -539,11 +553,14 @@ impl Session {
             if let Some(result) = self.results.remove(&req) {
                 return Ok(result);
             }
+            if self.is_aborted() {
+                anyhow::bail!("extension host session closed during {proxy}.{method}");
+            }
             let left = match deadline {
                 Some(deadline) => deadline.checked_duration_since(Instant::now()).ok_or_else(|| anyhow::anyhow!("{proxy}.{method} timed out"))?,
-                None => Duration::from_secs(60),
+                None => Duration::from_millis(500),
             };
-            if !self.pump(left)? {
+            if !self.pump(left.min(Duration::from_millis(500)))? {
                 anyhow::bail!("extension host exited during {proxy}.{method}");
             }
         }

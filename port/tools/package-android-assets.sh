@@ -241,6 +241,46 @@ if [[ -d "$ROOT/port/extensions" ]]; then
   done
 fi
 
+# 4b. Sanitize built-in extension manifests whose JS entrypoint (out/ or dist/) is not bundled,
+# so bootstrap-exthost.js does not fail or stall activating missing built-in JS bundles while
+# keeping all declarative contributions (themes, icons, grammars, snippets, schemas).
+node -e '
+const fs = require("fs");
+const path = require("path");
+const extsDir = process.argv[1];
+let stripped = 0;
+for (const entry of fs.readdirSync(extsDir, { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const dir = path.join(extsDir, entry.name);
+  const pkgPath = path.join(dir, "package.json");
+  if (!fs.existsSync(pkgPath)) continue;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  let changed = false;
+  const checkEntry = (rel) => {
+    if (typeof rel !== "string" || !rel.trim()) return false;
+    const base = path.resolve(dir, rel);
+    return fs.existsSync(base) || fs.existsSync(base + ".js") || fs.existsSync(base + ".cjs") || fs.existsSync(base + ".mjs");
+  };
+  if (pkg.main && !checkEntry(pkg.main)) {
+    delete pkg.main;
+    changed = true;
+  }
+  if (pkg.browser && !checkEntry(pkg.browser)) {
+    delete pkg.browser;
+    changed = true;
+  }
+  if (changed && !pkg.main && !pkg.browser) {
+    delete pkg.activationEvents;
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, "\t") + "\n", "utf8");
+    stripped += 1;
+  } else if (changed) {
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, "\t") + "\n", "utf8");
+    stripped += 1;
+  }
+}
+console.log(`Sanitized ${stripped} built-in extension manifests without JS entrypoints`);
+' "$OUT/extensions"
+
 # 5. Install @vscode/codicons, @vscode/tree-sitter-wasm, and pure-JS extension host runtime packages.
 PKG_SPECS="$(node -e '
 const pkg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));

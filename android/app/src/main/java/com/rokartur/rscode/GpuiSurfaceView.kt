@@ -29,6 +29,7 @@ internal class GpuiSurfaceView(context: Context) : SurfaceView(context), Surface
             h.coerceAtLeast(1),
             metrics.density,
         )
+        (context as? MainActivity)?.onSurfaceCreatedReady()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -41,6 +42,7 @@ internal class GpuiSurfaceView(context: Context) : SurfaceView(context), Surface
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        (context as? MainActivity)?.onSurfaceDestroyedCleared()
         NativeBridge.nativeSurfaceDestroyed()
     }
 

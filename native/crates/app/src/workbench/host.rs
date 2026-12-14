@@ -144,8 +144,24 @@ impl Workbench {
             cx.set_quit_mode(gpui::QuitMode::Explicit);
             window.remove_window();
             cx.spawn(async move |_, cx| {
+                #[cfg(target_os = "android")]
+                log::info!(
+                    "[windows] relaunching window (workspace={:?})",
+                    request.workspace.as_ref().map(config::workspace::Workspace::label)
+                );
                 if let Some(ended) = ended {
+                    #[cfg(not(target_os = "android"))]
                     let _ = ended.await;
+                    #[cfg(target_os = "android")]
+                    {
+                        use futures::future::{Either, select};
+                        let timer = cx.background_executor().timer(std::time::Duration::from_secs(3));
+                        futures::pin_mut!(ended);
+                        futures::pin_mut!(timer);
+                        if matches!(select(ended, timer).await, Either::Right(_)) {
+                            log::warn!("[windows] timed out waiting for old exthost session; opening new window anyway");
+                        }
+                    }
                 }
                 let _ = cx.update(|cx| {
                     #[cfg(not(test))]

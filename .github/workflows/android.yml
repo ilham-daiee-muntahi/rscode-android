@@ -114,6 +114,30 @@ jobs:
           child.on("exit", (code) => { console.error("Node 18 exthost exited early:", code); process.exit(code || 1); });
           setTimeout(() => { console.error("Node 18 exthost smoke test timed out"); child.kill(); process.exit(2); }, 15000);
           '
+          "$NODE18" -e '
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const exts = "android/app/src/main/assets/app/extensions";
+          let dangling = [];
+          for (const e of fs.readdirSync(exts, { withFileTypes: true })) {
+            if (!e.isDirectory()) continue;
+            const p = path.join(exts, e.name, "package.json");
+            if (!fs.existsSync(p)) continue;
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            for (const k of ["main", "browser"]) {
+              if (!pkg[k]) continue;
+              const base = path.resolve(exts, e.name, pkg[k]);
+              if (![base, base + ".js", base + ".cjs", base + ".mjs"].some((f) => fs.existsSync(f))) {
+                dangling.push(`${e.name}.${k}=${pkg[k]}`);
+              }
+            }
+          }
+          if (dangling.length) {
+            console.error("Dangling built-in JS entrypoints:", dangling);
+            process.exit(1);
+          }
+          console.log("Verified 0 dangling built-in extension JS entrypoints");
+          '
 
       - name: Locate Android NDK and build librscode_android.so
         run: |

@@ -66,8 +66,41 @@ class MainActivity : AppCompatActivity() {
     private val statusLines = ArrayDeque<String>()
     private var hasNativeError = false
     private val frameScheduled = AtomicBoolean(false)
+    private var surfaceReady: Boolean = false
     private var pendingFileDialogId: Long = 0L
     private var pendingFileDialogMode: Int = 0
+    private var pendingFileDialogResult: Pair<Long, Array<String>>? = null
+
+    private fun deliverFileDialogResult(requestId: Long, paths: Array<String>) {
+        pendingFileDialogResult = requestId to paths
+        if (surfaceReady && ::surfaceView.isInitialized) {
+            surfaceView.post { flushPendingFileDialogResult() }
+        }
+    }
+
+    private fun flushPendingFileDialogResult() {
+        if (!surfaceReady) return
+        val pending = pendingFileDialogResult ?: return
+        pendingFileDialogResult = null
+        NativeBridge.nativeFileDialogResult(pending.first, pending.second)
+        requestFrame()
+    }
+
+    internal fun onSurfaceCreatedReady() {
+        surfaceReady = true
+        frameScheduled.set(false)
+        if (::surfaceView.isInitialized) {
+            surfaceView.post {
+                flushPendingFileDialogResult()
+                requestFrame()
+            }
+        }
+    }
+
+    internal fun onSurfaceDestroyedCleared() {
+        surfaceReady = false
+        frameScheduled.set(false)
+    }
 
     private val filePickerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -76,7 +109,7 @@ class MainActivity : AppCompatActivity() {
             pendingFileDialogId = 0L
             if (requestId == 0L) return@registerForActivityResult
             if (result.resultCode != RESULT_OK || result.data == null) {
-                NativeBridge.nativeFileDialogResult(requestId, emptyArray())
+                deliverFileDialogResult(requestId, emptyArray())
                 return@registerForActivityResult
             }
             val data = result.data!!
@@ -92,7 +125,10 @@ class MainActivity : AppCompatActivity() {
             val isTree = mode == 1
             val isSave = mode == 2
             val resolved = uris.mapNotNull { resolveSafUriToPath(it, isTree, isSave) }
-            NativeBridge.nativeFileDialogResult(requestId, resolved.toTypedArray())
+            if (resolved.isNotEmpty()) {
+                onNativeStatus("Picked: ${resolved.joinToString(", ")}", false)
+            }
+            deliverFileDialogResult(requestId, resolved.toTypedArray())
         }
 
     private val frameCallback = Choreographer.FrameCallback {
@@ -438,6 +474,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         NativeBridge.nativeLifecycleChanged(1)
+        if (surfaceReady) {
+            frameScheduled.set(false)
+            flushPendingFileDialogResult()
+            requestFrame()
+        }
     }
 
     override fun onPause() {

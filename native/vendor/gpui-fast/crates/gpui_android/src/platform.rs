@@ -160,6 +160,7 @@ impl AndroidPlatform {
                         older.detach_surface();
                     }
                     active.attach_surface(surface, width_px, height_px, scale_factor);
+                    active.set_active(true);
                 }
             }
             HostEvent::SurfaceResized {
@@ -450,6 +451,16 @@ impl Platform for AndroidPlatform {
             existing.detach_surface();
         }
 
+        // Process any SurfaceCreated event already queued before creating the new window,
+        // so gpui::Window::new() binds to the live WgpuAtlas instead of HeadlessAtlas.
+        if self.pending_surface.borrow().is_none() {
+            let mut queued = Vec::new();
+            host::drain_events(&mut queued);
+            for event in queued {
+                self.handle_host_event(event);
+            }
+        }
+
         let window = AndroidWindow::new(
             self.display.clone(),
             self.gpu_context.clone(),
@@ -463,6 +474,10 @@ impl Platform for AndroidPlatform {
         let active_surface = self.pending_surface.borrow().as_ref().map(|p| {
             (p.surface.clone(), p.width_px, p.height_px, p.scale_factor)
         });
+        log::info!(
+            "AndroidPlatform::open_window (has_surface={})",
+            active_surface.is_some()
+        );
         if let Some((surface, width_px, height_px, scale_factor)) = active_surface
             && let Some(inner) = self.live_windows().last()
         {

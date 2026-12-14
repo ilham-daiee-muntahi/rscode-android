@@ -421,7 +421,7 @@ impl UserExtensions {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Job {
     InstallVsix(PathBuf),
     InstallGallery(PathBuf, Box<GalleryExtension>),

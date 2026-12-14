@@ -264,24 +264,36 @@ impl Workbench {
         let stores = self.stores.clone();
         let download_stores = self.stores.clone();
         let installed_extensions = self.extensions.clone();
+        let lookup_id = id.clone();
+        #[cfg(target_os = "android")]
+        log::info!("[ext-install] starting gallery install for {id} (store={store:?}, verify={verify_signature})");
         let lookup = cx.background_executor().spawn(async move {
             if builtin {
-                anyhow::bail!("The extension '{id}' cannot be installed because it was not found.");
+                anyhow::bail!("The extension '{lookup_id}' cannot be installed because it was not found.");
             }
-            let extension = stores.installable_extension(&id, version.as_deref(), pre_release, store.as_deref())?;
+            let extension = stores.installable_extension(&lookup_id, version.as_deref(), pre_release, store.as_deref())?;
             let others = super::trusted_publishers::other_untrusted_publishers(&stores, &extension, &trusted);
             Ok((extension, others))
         });
         let (sender, receiver) = oneshot::channel();
+        let log_id = id.clone();
         cx.spawn(async move |workbench, cx| {
             // `installFromGallery`: `checkForTrustedPublishers` runs before the download.
             let download = async {
                 let (extension, others) = lookup.await?;
+                #[cfg(target_os = "android")]
+                log::info!("[ext-install] lookup ok for {} v{} (untrusted_others={})", extension.id, extension.version, others.len());
                 let trust = workbench.update(cx, |workbench, cx| workbench.check_trusted_publishers(std::slice::from_ref(&extension), others, cx))??;
-                if let Some(trust) = trust
-                    && !trust.await.unwrap_or(false)
-                {
-                    anyhow::bail!(super::trusted_publishers::CANCELED);
+                if let Some(trust) = trust {
+                    #[cfg(target_os = "android")]
+                    log::info!("[ext-install] waiting for publisher trust dialog for {}", extension.id);
+                    if !trust.await.unwrap_or(false) {
+                        #[cfg(target_os = "android")]
+                        log::info!("[ext-install] publisher trust canceled for {}", extension.id);
+                        anyhow::bail!(super::trusted_publishers::CANCELED);
+                    }
+                    #[cfg(target_os = "android")]
+                    log::info!("[ext-install] publisher trusted for {}", extension.id);
                 }
                 let stores = download_stores;
                 cx.background_executor()
@@ -289,22 +301,32 @@ impl Workbench {
                         // `installExtensions`: the dependencies and pack members install before the extension.
                         let mut jobs = Vec::new();
                         for other in stores.dependencies_and_packs(Some(&extension.store), &extension.id, &extension.dependencies, &extension.extension_pack, &installed_extensions, pre_release)? {
+                            #[cfg(target_os = "android")]
+                            log::info!("[ext-install] downloading dependency {} v{}", other.id, other.version);
                             jobs.push(Job::InstallGallery(stores.download(&other, Operation::Install, &downloads, verify_signature)?, Box::new(other)));
                         }
                         let publisher = (extension.publisher_trust_key(), extension.publisher_display_name.clone());
+                        #[cfg(target_os = "android")]
+                        log::info!("[ext-install] downloading VSIX {} v{} -> {}", extension.id, extension.version, downloads.display());
                         jobs.push(Job::InstallGallery(stores.download(&extension, operation, &downloads, verify_signature)?, Box::new(extension)));
                         Ok((jobs, publisher))
                     })
                     .await
             };
             let installed = match download.await {
-                Ok((jobs, publisher)) => workbench.update(cx, |workbench, cx| {
-                    // `onProfileAwareDidInstallExtensions`: a gallery install trusts its publisher.
-                    workbench.trust_publishers(&[publisher]);
-                    workbench.run_extension_jobs(jobs, None, cx, |error| error)
-                }),
+                Ok((jobs, publisher)) => {
+                    #[cfg(target_os = "android")]
+                    log::info!("[ext-install] download ok for {log_id}, running {} job(s)", jobs.len());
+                    workbench.update(cx, |workbench, cx| {
+                        // `onProfileAwareDidInstallExtensions`: a gallery install trusts its publisher.
+                        workbench.trust_publishers(&[publisher]);
+                        workbench.run_extension_jobs(jobs, None, cx, |error| error)
+                    })
+                }
                 Err(error) => workbench.update(cx, |workbench, cx| {
                     let error = format!("{error:#}");
+                    #[cfg(target_os = "android")]
+                    log::error!("[ext-install] failed for {log_id}: {error}");
                     if error != super::trusted_publishers::CANCELED {
                         workbench.notify_error(error.clone());
                     }
@@ -317,6 +339,11 @@ impl Workbench {
                 Ok(Outcome::Pending(pending)) => pending.await.unwrap_or(Ok(Value::Null)),
                 Err(_) => Ok(Value::Null),
             };
+            #[cfg(target_os = "android")]
+            match &result {
+                Ok(_) => log::info!("[ext-install] completed for {log_id}"),
+                Err(err) => log::error!("[ext-install] job error for {log_id}: {err}"),
+            }
             let _ = workbench.update(cx, |workbench, cx| {
                 workbench.extensions_viewlet.installing.retain(|installing| *installing != lower);
                 workbench.refresh_extensions_views(cx);
@@ -578,12 +605,65 @@ impl Workbench {
     /// Runs the jobs one after another on the host thread, then reads the contributions of the running extensions.
     /// The first failure is shown and rejects the command, as `onUnexpectedError` and the rethrow upstream do.
     pub(super) fn run_extension_jobs(&mut self, jobs: Vec<Job>, done: Option<&'static str>, cx: &mut Context<Self>, error_text: impl Fn(String) -> String + 'static) -> Outcome {
+        #[cfg(target_os = "android")]
+        let fallback_jobs = jobs.clone();
+        #[cfg(target_os = "android")]
+        let fallback_user = self.extensions_viewlet.user.as_ref().map(exthost::extension_management::UserExtensions::clone_for_profile);
+        #[cfg(target_os = "android")]
+        let fallback_builtins = self.extensions_viewlet.builtins.clone();
         let replies: Vec<_> = jobs.into_iter().map(|job| self.host.run_extensions(job)).collect();
         let (sender, receiver) = oneshot::channel();
         cx.spawn(async move |workbench, cx| {
             let mut result = Ok(Value::Null);
-            for reply in replies {
+            for (idx, reply) in replies.into_iter().enumerate() {
+                #[cfg(not(target_os = "android"))]
                 let reply = reply.await.unwrap_or_else(|_| Err("The extension host is not running.".into()));
+                #[cfg(target_os = "android")]
+                let reply = {
+                    use futures::future::{Either, select};
+                    let timer = cx.background_executor().timer(Duration::from_secs(45));
+                    futures::pin_mut!(reply);
+                    futures::pin_mut!(timer);
+                    let host_reply = match select(reply, timer).await {
+                        Either::Left((res, _)) => res.unwrap_or_else(|_| Err("The extension host is not running.".into())),
+                        Either::Right((_, _)) => Err("Timed out waiting for extension host.".into()),
+                    };
+                    match host_reply {
+                        Ok(running) => Ok(running),
+                        Err(host_err) if fallback_user.is_some() => {
+                            log::warn!("[ext-install] host job unavailable ({host_err}); applying disk fallback");
+                            let user = fallback_user.as_ref().expect("checked").clone_for_profile();
+                            let builtins = fallback_builtins.clone();
+                            let job = fallback_jobs[idx].clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    match job {
+                                        Job::InstallVsix(vsix) => {
+                                            user.install_vsix(&vsix)?;
+                                        }
+                                        Job::InstallGallery(vsix, gallery) => {
+                                            user.install_gallery(&vsix, &gallery)?;
+                                        }
+                                        Job::InstallFolder(folder) => {
+                                            user.install_folder(&folder)?;
+                                        }
+                                        Job::Uninstall(id) => {
+                                            user.uninstall(&id)?;
+                                        }
+                                        Job::Delta(_, _) => {}
+                                    }
+                                    let mut all = builtins;
+                                    exthost::extension_management::add_user_extensions(&mut all, user.scan()?);
+                                    anyhow::Ok(all)
+                                })
+                                .await
+                                .map_err(|e| format!("{e:#}"))
+                        }
+                        Err(host_err) => Err(host_err),
+                    }
+                };
+                #[cfg(not(target_os = "android"))]
+                let _ = idx;
                 let updated = workbench.update(cx, |workbench, cx| {
                     match reply {
                         Ok(running) => workbench.set_running_extensions(running, cx),

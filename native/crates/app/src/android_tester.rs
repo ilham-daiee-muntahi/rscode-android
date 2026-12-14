@@ -32,7 +32,10 @@ use config::registry::Registry;
 use config::service::Settings;
 use exthost::extension_management::UserExtensions;
 use exthost::request::{Request, request};
-use exthost::session::{SessionPaths, init_data};
+use exthost::rpc::Arg;
+use exthost::session::{Session, SessionPaths, init_data};
+use exthost::stores::vscode::Gallery;
+use exthost::stores::{Operation, Origin, Store, StoreKind, Verify};
 use exthost::{ExtensionHost, HostOptions, Inbox, Runtime};
 use futures::channel::mpsc::unbounded;
 use serde::{Deserialize, Serialize};
@@ -612,7 +615,55 @@ pub fn run_android_feature_tests(
         },
     ));
 
-    // 12. Embedded Node.js 18 Extension Host
+    // 11b. End-to-end Open VSX VSIX Download, Signature Verify & Install into temp folder
+    probes.push(run_probe(
+        "open_vsx_install_vsix",
+        "Open VSX VSIX Download, Verify & Install",
+        &mut on_progress,
+        || {
+            let store = Store {
+                id: "open-vsx".to_owned(),
+                name: "Open VSX".to_owned(),
+                kind: StoreKind::VsCode,
+                url: "https://open-vsx.org/vscode/gallery".to_owned(),
+                enabled: true,
+                verify: Verify::Gallery,
+                origin: Origin::Product,
+            };
+            let gallery = Gallery::new(&store, &VERSION);
+            let ext = gallery
+                .installable_extension("nszihan.vscode-dracula-colorful", None, false)
+                .map_err(|e| format!("installable_extension failed: {e:#}"))?;
+            let probe_root = user_data.join("rscode-vsix-probe");
+            let _ = std::fs::remove_dir_all(&probe_root);
+            let dl_dir = probe_root.join("downloads");
+            let ext_dir = probe_root.join("extensions");
+            std::fs::create_dir_all(&dl_dir).map_err(|e| format!("mkdir dl: {e}"))?;
+            std::fs::create_dir_all(&ext_dir).map_err(|e| format!("mkdir ext: {e}"))?;
+            let vsix = gallery
+                .download(&ext, Operation::Install, &dl_dir, true)
+                .map_err(|e| format!("download/verify failed: {e:#}"))?;
+            let vsix_bytes = std::fs::metadata(&vsix).map(|m| m.len()).unwrap_or(0);
+            let user_exts = UserExtensions::new(ext_dir, &VERSION);
+            let installed = user_exts
+                .install_gallery(&vsix, &ext)
+                .map_err(|e| format!("install_gallery failed: {e:#}"))?;
+            let scanned = user_exts
+                .scan()
+                .map_err(|e| format!("scan installed failed: {e:#}"))?;
+            let _ = std::fs::remove_dir_all(&probe_root);
+            if !scanned.iter().any(|s| s.id.eq_ignore_ascii_case(&installed.id)) {
+                return Err(format!("installed {} missing from scan()", installed.id));
+            }
+            Ok((
+                format!("Installed {} v{} ({vsix_bytes}B VSIX, Ed25519 verified)", installed.id, ext.version),
+                format!("location={}, scanned={}", installed.location.display(), scanned.len()),
+            ))
+        },
+    ));
+
+    // 12. Embedded Node.js 18 Extension Host (handshake + $startExtensionHost + $test_latency with all built-ins)
+    let builtins_for_exthost = cached_builtins.clone();
     probes.push(run_probe(
         "exthost_nodejs_runtime",
         "Embedded Node.js 18 Extension Host",
@@ -652,10 +703,11 @@ pub fn run_android_feature_tests(
             }
             let entry_size = std::fs::metadata(&entry).map(|m| m.len()).unwrap_or(0);
 
-            // Real ExtensionHost::start Unix-socket handshake test with 15s timeout.
+            // Real ExtensionHost::start + Session::start(&builtins) + $test_latency round-trip test.
             let app_root_owned = app_root.to_path_buf();
             let user_data_owned = user_data.to_path_buf();
             let entry_owned = entry.clone();
+            let builtins_count = builtins_for_exthost.len();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::Builder::new()
                 .name("exthost-probe".to_owned())
@@ -665,7 +717,7 @@ pub fn run_android_feature_tests(
                         user_data: &user_data_owned,
                         workspace: None,
                     };
-                    let data = init_data(&paths, &[], &VERSION);
+                    let data = init_data(&paths, &builtins_for_exthost, &VERSION);
                     let started = ExtensionHost::start(
                         HostOptions {
                             runtime: Runtime::Node,
@@ -678,8 +730,19 @@ pub fn run_android_feature_tests(
                     );
                     let outcome = match started {
                         Ok(host) => {
-                            drop(host);
-                            Ok(())
+                            let mut session = Session::new(host);
+                            match session.start(&builtins_for_exthost, None) {
+                                Ok(()) => match session.request(
+                                    "ExtHostExtensionService",
+                                    "$test_latency",
+                                    vec![Arg::Json(json!(7))],
+                                    Some(Duration::from_secs(10)),
+                                ) {
+                                    Ok(reply) => Ok(format!("{reply:?}")),
+                                    Err(e) => Err(format!("$test_latency failed: {e:#}")),
+                                },
+                                Err(e) => Err(format!("Session::start({builtins_count} builtins) failed: {e:#}")),
+                            }
                         }
                         Err(e) => Err(format!("{e:#}")),
                     };
@@ -687,10 +750,10 @@ pub fn run_android_feature_tests(
                 })
                 .map_err(|e| format!("spawn exthost-probe thread: {e}"))?;
 
-            match rx.recv_timeout(Duration::from_secs(35)) {
-                Ok(Ok(())) => Ok((
-                    format!("Node {node_version} + bootstrap-exthost.js handshake OK"),
-                    format!("runner={}, entry_bytes={entry_size}", runner.display()),
+            match rx.recv_timeout(Duration::from_secs(40)) {
+                Ok(Ok(latency_reply)) => Ok((
+                    format!("Node {node_version} + Session::start({builtins_count} builtins) + RPC OK"),
+                    format!("runner={}, entry_bytes={entry_size}, $test_latency(7)={latency_reply}", runner.display()),
                 )),
                 Ok(Err(err)) => {
                     // Run a short direct diagnostic invocation to capture JS stack trace/stderr.
@@ -709,10 +772,10 @@ pub fn run_android_feature_tests(
                             )
                         })
                         .unwrap_or_default();
-                    Err(format!("Node {node_version} ok, but ExtensionHost::start failed: {err}\n{diag}"))
+                    Err(format!("Node {node_version} ok, but exthost session failed: {err}\n{diag}"))
                 }
                 Err(_) => Err(format!(
-                    "Node {node_version} ok, but ExtensionHost::start timed out after 35s (entry={entry_size} bytes)"
+                    "Node {node_version} ok, but exthost session timed out after 40s (entry={entry_size} bytes)"
                 )),
             }
         },

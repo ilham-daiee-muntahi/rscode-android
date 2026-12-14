@@ -224,8 +224,10 @@ impl Workbench {
         let shown = self.dialogs.first()?;
         let dialog = &shown.dialog;
         let foreground = self.color("editorWidget.foreground");
-        let mut buttons = div().flex().justify_end().ml(px(BUTTONS_MARGIN_LEFT));
-        let mut buttons_width = BUTTONS_MARGIN_LEFT;
+        let viewport_w = f32::from(window.viewport_size().width);
+        let buttons_margin = if viewport_w < 520. { 0. } else { BUTTONS_MARGIN_LEFT };
+        let mut buttons = div().flex().flex_wrap().justify_end().gap(px(4.)).ml(px(buttons_margin));
+        let mut buttons_width = buttons_margin;
         let focused = self.focused_dialog_element(window);
         for index in button_order(dialog.buttons.len(), dialog.cancel) {
             let button = &dialog.buttons[index];
@@ -234,7 +236,7 @@ impl Workbench {
             buttons_width += label_width.max(detail_width) + 8.;
             buttons = buttons.child(self.dialog_button(index, button, shown.inputs.len() + index == focused, cx));
         }
-        let width = (buttons_width + 10.).max(MIN_WIDTH).min(f32::from(window.viewport_size().width) * 0.9);
+        let width = (buttons_width + 10.).max(MIN_WIDTH).min((viewport_w * 0.92).max(260.));
         // The details are markdown paragraphs, whose 13px margins also sit below the last one.
         let mut body = div().flex().flex_col().when(!dialog.details.is_empty(), |body| body.mb(px(13.)));
         if let Some(detail) = &dialog.detail {
