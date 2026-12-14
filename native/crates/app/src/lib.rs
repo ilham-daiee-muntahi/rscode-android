@@ -8,7 +8,12 @@ mod action_list;
 #[cfg(target_os = "android")]
 mod android_tester;
 #[cfg(target_os = "android")]
-pub use android_tester::{TestReportSummary, run_android_feature_tests};
+pub use android_tester::{
+    TestReportSummary, open_android_debug_overlay, run_android_feature_tests,
+    set_android_debug_overlay_handler,
+};
+#[cfg(target_os = "android")]
+pub use file_dialog::android::{resolve_android_file_dialog, set_android_file_picker_handler};
 #[cfg(target_os = "android")]
 pub use terminal::pty::set_android_termux_bridge;
 mod app_icon;

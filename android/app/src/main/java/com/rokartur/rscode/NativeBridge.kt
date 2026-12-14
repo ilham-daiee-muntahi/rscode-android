@@ -27,6 +27,9 @@ internal object NativeBridge {
     external fun nativeRunFeatureTests(reportDir: String)
 
     @JvmStatic
+    external fun nativeFileDialogResult(requestId: Long, paths: Array<String>)
+
+    @JvmStatic
     external fun nativeSurfaceCreated(surface: Surface, widthPx: Int, heightPx: Int, density: Float)
     @JvmStatic
     external fun nativeSurfaceChanged(widthPx: Int, heightPx: Int, density: Float)

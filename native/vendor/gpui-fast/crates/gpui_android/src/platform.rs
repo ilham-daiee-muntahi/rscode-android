@@ -148,18 +148,18 @@ impl AndroidPlatform {
                 scale_factor,
             } => {
                 self.display.update(width_px, height_px, scale_factor);
+                *self.pending_surface.borrow_mut() = Some(PendingSurface {
+                    surface: surface.clone(),
+                    width_px,
+                    height_px,
+                    scale_factor,
+                });
                 let windows = self.live_windows();
-                if windows.is_empty() {
-                    *self.pending_surface.borrow_mut() = Some(PendingSurface {
-                        surface,
-                        width_px,
-                        height_px,
-                        scale_factor,
-                    });
-                } else {
-                    for window in windows {
-                        window.attach_surface(surface.clone(), width_px, height_px, scale_factor);
+                if let Some(active) = windows.last() {
+                    for older in &windows[..windows.len().saturating_sub(1)] {
+                        older.detach_surface();
                     }
+                    active.attach_surface(surface, width_px, height_px, scale_factor);
                 }
             }
             HostEvent::SurfaceResized {
@@ -444,6 +444,12 @@ impl Platform for AndroidPlatform {
             })
             .unwrap_or_default();
 
+        // Release the surface from any previous live AndroidWindow before creating the new
+        // window's WgpuRenderer so Vulkan never sees two surfaces bound to one ANativeWindow.
+        for existing in self.live_windows() {
+            existing.detach_surface();
+        }
+
         let window = AndroidWindow::new(
             self.display.clone(),
             self.gpu_context.clone(),
@@ -454,15 +460,13 @@ impl Platform for AndroidPlatform {
             self.windows.clone(),
         );
 
-        if let Some(pending) = self.pending_surface.borrow_mut().take()
+        let active_surface = self.pending_surface.borrow().as_ref().map(|p| {
+            (p.surface.clone(), p.width_px, p.height_px, p.scale_factor)
+        });
+        if let Some((surface, width_px, height_px, scale_factor)) = active_surface
             && let Some(inner) = self.live_windows().last()
         {
-            inner.attach_surface(
-                pending.surface,
-                pending.width_px,
-                pending.height_px,
-                pending.scale_factor,
-            );
+            inner.attach_surface(surface, width_px, height_px, scale_factor);
         }
 
         Ok(Box::new(window))

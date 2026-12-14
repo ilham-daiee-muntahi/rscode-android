@@ -12,4 +12,6 @@
     public byte[] httpRequest(java.lang.String, java.lang.String, java.lang.String[], byte[], int);
     public boolean isTermuxAvailable();
     public java.lang.String launchTermuxCommand(java.lang.String, java.lang.String[], java.lang.String);
+    public void openDebugOverlay();
+    public void openSystemFilePicker(long, int, boolean, java.lang.String);
 }

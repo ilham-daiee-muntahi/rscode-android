@@ -165,6 +165,10 @@ impl Workbench {
 /// VS Code uses on Electron), offsets in UTF-16 units.
 impl EntityInputHandler for Workbench {
     fn text_for_range(&mut self, range: Range<usize>, adjusted_range: &mut Option<Range<usize>>, window: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        if self.terminal_view.focus.is_focused(window) {
+            *adjusted_range = Some(0..0);
+            return Some(String::new());
+        }
         if let Some(id) = self.focused_input(window) {
             return self.input_text_for_range(id, range, adjusted_range);
         }
@@ -176,6 +180,9 @@ impl EntityInputHandler for Workbench {
     }
 
     fn selected_text_range(&mut self, _: bool, window: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        if self.terminal_view.focus.is_focused(window) {
+            return None;
+        }
         if let Some(id) = self.focused_input(window) {
             return self.input_selected_range(id);
         }
@@ -190,6 +197,10 @@ impl EntityInputHandler for Workbench {
     }
 
     fn marked_text_range(&self, window: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        if self.terminal_view.focus.is_focused(window) {
+            let len = self.terminal_view.ime_composing.encode_utf16().count();
+            return (len > 0).then_some(0..len);
+        }
         if let Some(id) = self.focused_input(window) {
             return self.input_view(id).marked.clone();
         }
@@ -197,6 +208,10 @@ impl EntityInputHandler for Workbench {
     }
 
     fn unmark_text(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        if self.terminal_view.focus.is_focused(window) {
+            self.terminal_view.ime_composing.clear();
+            return;
+        }
         if let Some(id) = self.focused_input(window) {
             self.input_view_mut(id).marked = None;
             return;
@@ -205,6 +220,16 @@ impl EntityInputHandler for Workbench {
     }
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_view.focus.is_focused(window) {
+            let prev = std::mem::take(&mut self.terminal_view.ime_composing);
+            let bs_count = prev.chars().count();
+            if bs_count > 0 {
+                let bs = vec![0x7f; bs_count];
+                self.send_bytes_to_active_terminal(&bs, cx);
+            }
+            self.send_ime_text_to_active_terminal(text, cx);
+            return;
+        }
         if let Some(id) = self.focused_input(window) {
             return self.input_replace(id, range, text, false, window, cx);
         }
@@ -233,6 +258,18 @@ impl EntityInputHandler for Workbench {
     /// IME composition: the marked text replaces the previous one and stays marked; the IME's caret inside it
     /// moves each cursor back from the marked text's end (`positionDelta` of `compositionType`).
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_view.focus.is_focused(window) {
+            let prev = std::mem::replace(&mut self.terminal_view.ime_composing, new_text.to_owned());
+            let common_chars = prev.chars().zip(new_text.chars()).take_while(|(a, b)| a == b).count();
+            let bs_count = prev.chars().count().saturating_sub(common_chars);
+            if bs_count > 0 {
+                let bs = vec![0x7f; bs_count];
+                self.send_bytes_to_active_terminal(&bs, cx);
+            }
+            let suffix: String = new_text.chars().skip(common_chars).collect();
+            self.send_ime_text_to_active_terminal(&suffix, cx);
+            return;
+        }
         if let Some(id) = self.focused_input(window) {
             return self.input_replace(id, range, new_text, true, window, cx);
         }
@@ -257,6 +294,9 @@ impl EntityInputHandler for Workbench {
 
     /// `_updateCharacterBounds`: where the chars of `range` draw, so the IME's candidate window opens below them.
     fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        if self.terminal_view.focus.is_focused(window) {
+            return self.terminal_view.active_instance_id().and_then(|id| self.terminal_view.pane_bounds.get(&id).copied());
+        }
         if self.focused_input(window).is_some() {
             return None;
         }

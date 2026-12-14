@@ -237,6 +237,11 @@ impl Workbench {
             workbench.open_settings_editor(query, None, window, cx);
             Outcome::done()
         });
+        #[cfg(target_os = "android")]
+        commands.register("rscode.android.openDebugOverlay", |_, _, _, _| {
+            crate::open_android_debug_overlay();
+            Outcome::done()
+        });
         commands.register("workbench.action.openSettings2", |workbench, args, window, cx| {
             workbench.open_settings_editor(open_settings_query(&args), None, window, cx);
             Outcome::done()
@@ -913,7 +918,31 @@ impl Workbench {
     }
 
     fn settings_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div().w_full().max_w(px(1400.)).mx_auto().mt(px(11.)).pt(px(3.)).px(px(24.)).child(self.settings_search(window, cx)).child(self.settings_tabs(cx))
+        let header = div().w_full().max_w(px(1400.)).mx_auto().mt(px(11.)).pt(px(3.)).px(px(24.)).child(self.settings_search(window, cx)).child(self.settings_tabs(cx));
+        #[cfg(target_os = "android")]
+        let header = header.child(
+            div()
+                .mt(px(8.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .id("rscode-android-open-debug-overlay")
+                        .px(px(12.))
+                        .py(px(5.))
+                        .rounded(px(4.))
+                        .bg(self.color("button.background"))
+                        .text_color(self.color("button.foreground"))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .hover(|el| el.bg(self.color("button.hoverBackground")))
+                        .on_click(cx.listener(|workbench, _, window, cx| {
+                            let _ = workbench.execute_command("rscode.android.openDebugOverlay", Vec::new(), window, cx);
+                        }))
+                        .child("Open Debug Overlay"),
+                ),
+        );
+        header
     }
 
     /// The `SuggestEnabledInputWithHistory` with the count badge, Clear Settings Search Input and Filter Settings.

@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use futures::channel::oneshot;
 use gpui::{App, PathPromptOptions};
 
+#[cfg(target_os = "android")]
+pub mod android;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -37,6 +39,10 @@ pub struct FileDialog {
 
 /// The picked paths, empty when cancelled or when the same dialog already shows for this window.
 pub fn show_open_dialog(dialog: FileDialog, cx: &App) -> oneshot::Receiver<Vec<PathBuf>> {
+    #[cfg(target_os = "android")]
+    if !cfg!(test) {
+        return android::show_open_dialog(dialog, cx);
+    }
     #[cfg(target_os = "macos")]
     if !cfg!(test) {
         return macos::show_open_dialog(dialog, cx);
@@ -57,6 +63,10 @@ pub fn show_open_dialog(dialog: FileDialog, cx: &App) -> oneshot::Receiver<Vec<P
 
 /// The picked path, `None` when cancelled or when the same dialog already shows for this window.
 pub fn show_save_dialog(dialog: FileDialog, cx: &App) -> oneshot::Receiver<Option<PathBuf>> {
+    #[cfg(target_os = "android")]
+    if !cfg!(test) {
+        return android::show_save_dialog(dialog, cx);
+    }
     #[cfg(target_os = "macos")]
     if !cfg!(test) {
         return macos::show_save_dialog(dialog, cx);

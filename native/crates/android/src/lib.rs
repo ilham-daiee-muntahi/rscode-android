@@ -9,8 +9,8 @@ mod imp {
         send_host_event, set_host_callbacks, set_initial_display,
     };
     use jni::JavaVM;
-    use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
-    use jni::sys::{JNI_TRUE, jboolean, jfloat, jint};
+    use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+    use jni::sys::{JNI_TRUE, jboolean, jfloat, jint, jlong};
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::path::PathBuf;
@@ -271,6 +271,45 @@ mod imp {
         }
     }
 
+    fn execute_android_open_debug_overlay(jvm: &JavaVM, activity: &GlobalRef) {
+        let Ok(mut env) = jvm.attach_current_thread() else { return };
+        let _ = env.call_method(activity.as_obj(), "openDebugOverlay", "()V", &[]);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+
+    fn execute_android_file_picker(
+        jvm: &JavaVM,
+        activity: &GlobalRef,
+        request_id: i64,
+        mode: i32,
+        multiple: bool,
+        suggested_name: &str,
+    ) -> Result<(), String> {
+        let mut env = jvm
+            .attach_current_thread()
+            .map_err(|e| format!("JNI attach failed: {e}"))?;
+        let j_name = env.new_string(suggested_name).map_err(|e| e.to_string())?;
+        let name_obj = JObject::from(j_name);
+        let res = env.call_method(
+            activity.as_obj(),
+            "openSystemFilePicker",
+            "(JIZLjava/lang/String;)V",
+            &[
+                JValue::Long(request_id),
+                JValue::Int(mode),
+                JValue::Bool(u8::from(multiple)),
+                JValue::Object(&name_obj),
+            ],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return Err("Java exception opening Android system file picker".to_owned());
+        }
+        res.map(|_| ()).map_err(|e| e.to_string())
+    }
+
     #[unsafe(no_mangle)]
     #[allow(clippy::too_many_arguments, reason = "JNI signature passes startup paths and screen metrics")]
     pub extern "system" fn Java_com_rokartur_rscode_NativeBridge_nativeInit(
@@ -340,6 +379,25 @@ mod imp {
                     execute_android_termux_launch(&jvm_launch, &act_launch, path, args, workdir)
                 }),
             );
+            let jvm_overlay = Arc::clone(&jvm);
+            let act_overlay = Arc::clone(&activity_ref);
+            rscode_app::set_android_debug_overlay_handler(Arc::new(move || {
+                execute_android_open_debug_overlay(&jvm_overlay, &act_overlay);
+            }));
+            let jvm_picker = Arc::clone(&jvm);
+            let act_picker = Arc::clone(&activity_ref);
+            rscode_app::set_android_file_picker_handler(Arc::new(
+                move |request_id, mode, multiple, suggested_name| {
+                    execute_android_file_picker(
+                        &jvm_picker,
+                        &act_picker,
+                        request_id,
+                        mode,
+                        multiple,
+                        suggested_name,
+                    )
+                },
+            ));
         }
 
         let app_root = PathBuf::from(get_string(&mut env, &app_root));
@@ -414,6 +472,32 @@ mod imp {
                     }
                 }
             });
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_rokartur_rscode_NativeBridge_nativeFileDialogResult(
+        mut env: jni::JNIEnv<'_>,
+        _cls: JClass<'_>,
+        request_id: jlong,
+        paths: JObjectArray<'_>,
+    ) {
+        let mut resolved = Vec::new();
+        if !paths.is_null()
+            && let Ok(len) = env.get_array_length(&paths)
+        {
+            for idx in 0..len {
+                if let Ok(elem) = env.get_object_array_element(&paths, idx)
+                    && !elem.is_null()
+                {
+                    let jstr = JString::from(elem);
+                    let path_str = get_string(&mut env, &jstr);
+                    if !path_str.is_empty() {
+                        resolved.push(PathBuf::from(path_str));
+                    }
+                }
+            }
+        }
+        rscode_app::resolve_android_file_dialog(request_id, resolved);
     }
 
     #[unsafe(no_mangle)]

@@ -15,6 +15,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Looper
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
@@ -26,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -59,10 +63,37 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlayPanel: LinearLayout
     private lateinit var statusScroll: ScrollView
     private lateinit var statusOverlay: TextView
-    private lateinit var overlayToggle: TextView
     private val statusLines = ArrayDeque<String>()
     private var hasNativeError = false
     private val frameScheduled = AtomicBoolean(false)
+    private var pendingFileDialogId: Long = 0L
+    private var pendingFileDialogMode: Int = 0
+
+    private val filePickerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val requestId = pendingFileDialogId
+            val mode = pendingFileDialogMode
+            pendingFileDialogId = 0L
+            if (requestId == 0L) return@registerForActivityResult
+            if (result.resultCode != RESULT_OK || result.data == null) {
+                NativeBridge.nativeFileDialogResult(requestId, emptyArray())
+                return@registerForActivityResult
+            }
+            val data = result.data!!
+            val uris = mutableListOf<Uri>()
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+            val isTree = mode == 1
+            val isSave = mode == 2
+            val resolved = uris.mapNotNull { resolveSafUriToPath(it, isTree, isSave) }
+            NativeBridge.nativeFileDialogResult(requestId, resolved.toTypedArray())
+        }
 
     private val frameCallback = Choreographer.FrameCallback {
         frameScheduled.set(false)
@@ -347,40 +378,6 @@ class MainActivity : AppCompatActivity() {
             ),
         )
 
-        overlayToggle = TextView(this).apply {
-            text = "DBG"
-            textSize = 10f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.WHITE)
-            alpha = 0.45f
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(0xCC, 0x26, 0x26, 0x30))
-                cornerRadius = dp(12).toFloat()
-            }
-            setOnClickListener {
-                if (overlayPanel.visibility == View.VISIBLE) {
-                    hideOverlayPref = true
-                    overlayPanel.visibility = View.GONE
-                } else {
-                    hideOverlayPref = false
-                    overlayPanel.visibility = View.VISIBLE
-                }
-            }
-        }
-        rootLayout.addView(
-            overlayToggle,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END,
-            ).apply {
-                rightMargin = dp(10)
-                bottomMargin = dp(10)
-            },
-        )
-
         NativeBridge.nativeInit(
             this,
             appRoot.absolutePath,
@@ -562,6 +559,153 @@ class MainActivity : AppCompatActivity() {
                 overlayPanel.visibility = View.GONE
             }
         }
+    }
+
+    fun openDebugOverlay() {
+        runOnUiThread {
+            if (!::overlayPanel.isInitialized) return@runOnUiThread
+            hideOverlayPref = false
+            overlayPanel.visibility = View.VISIBLE
+        }
+    }
+
+    fun openSystemFilePicker(
+        requestId: Long,
+        mode: Int,
+        multiple: Boolean,
+        suggestedName: String,
+    ) {
+        runOnUiThread {
+            if (pendingFileDialogId != 0L) {
+                NativeBridge.nativeFileDialogResult(pendingFileDialogId, emptyArray())
+            }
+            pendingFileDialogId = requestId
+            pendingFileDialogMode = mode
+            try {
+                val intent = when (mode) {
+                    1 -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                        )
+                    }
+                    2 -> Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_TITLE, suggestedName.ifBlank { "untitled.txt" })
+                    }
+                    else -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+                    }
+                }
+                filePickerLauncher.launch(intent)
+            } catch (t: Throwable) {
+                pendingFileDialogId = 0L
+                onNativeStatus("System file picker error: ${t.message}", true)
+                NativeBridge.nativeFileDialogResult(requestId, emptyArray())
+            }
+        }
+    }
+
+    private fun resolveSafUriToPath(uri: Uri, isTree: Boolean, isSave: Boolean): String? {
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        if ("file".equals(uri.scheme, ignoreCase = true)) {
+            return uri.path
+        }
+
+        val authority = uri.authority ?: ""
+        if (isTree || DocumentsContract.isTreeUri(uri)) {
+            val treeId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            if (treeId != null) {
+                val resolved = resolveExternalStorageDocId(treeId)
+                if (resolved != null) return resolved
+            }
+            onNativeStatus("Selected folder is not on local storage ($uri)", true)
+            return null
+        }
+
+        if (DocumentsContract.isDocumentUri(this, uri)) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null) {
+                if (authority == "com.android.externalstorage.documents") {
+                    val resolved = resolveExternalStorageDocId(docId)
+                    if (resolved != null) return resolved
+                } else if (authority == "com.android.providers.downloads.documents") {
+                    if (docId.startsWith("raw:")) {
+                        return docId.removePrefix("raw:")
+                    }
+                    val numId = docId.removePrefix("msf:").toLongOrNull()
+                    if (numId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val dlUri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, numId.toString())
+                        val dataPath = queryMediaStorePath(dlUri)
+                        if (!dataPath.isNullOrBlank() && File(dataPath).exists()) {
+                            return dataPath
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback for cloud / third-party content URIs: import into /storage/emulated/0/RSCode/imported.
+        val displayName = queryDisplayName(uri)
+            ?.replace('/', '_')
+            ?.ifBlank { null }
+            ?: "imported_${System.currentTimeMillis()}"
+        val importRoot = if (hasStoragePermission()) {
+            File("/storage/emulated/0/RSCode/imported")
+        } else {
+            File(filesDir, "imported")
+        }
+        importRoot.mkdirs()
+        val target = File(importRoot, displayName)
+        if (!isSave) {
+            runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.onFailure { err ->
+                onNativeStatus("Failed importing $displayName: ${err.message}", true)
+                return null
+            }
+        }
+        return target.absolutePath
+    }
+
+    private fun resolveExternalStorageDocId(docId: String): String? {
+        val colon = docId.indexOf(':')
+        val volume = if (colon >= 0) docId.substring(0, colon) else docId
+        val rel = if (colon >= 0) docId.substring(colon + 1) else ""
+        return if (volume.equals("primary", ignoreCase = true) || volume.equals("home", ignoreCase = true)) {
+            val base = if (volume.equals("home", ignoreCase = true)) "/storage/emulated/0/Documents" else "/storage/emulated/0"
+            if (rel.isEmpty()) base else "$base/$rel"
+        } else {
+            val candidate = if (rel.isEmpty()) "/storage/$volume" else "/storage/$volume/$rel"
+            if (File("/storage/$volume").exists()) candidate else null
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun queryMediaStorePath(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
     }
 
     /**

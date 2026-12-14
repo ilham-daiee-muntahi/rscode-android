@@ -85,6 +85,36 @@ jobs:
       - name: Package Android assets
         run: bash port/tools/package-android-assets.sh
 
+      - name: Smoke-test extension host bundle on Node 18.20.4
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/node18.tar.xz" https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz
+          tar xJf "$RUNNER_TEMP/node18.tar.xz" -C "$RUNNER_TEMP"
+          NODE18="$RUNNER_TEMP/node-v18.20.4-linux-x64/bin/node"
+          "$NODE18" -v
+          "$NODE18" -e '
+          const net = require("node:net");
+          const { spawn } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const sock = path.join(process.env.RUNNER_TEMP, "exthost-ci-smoke.sock");
+          try { fs.unlinkSync(sock); } catch {}
+          const srv = net.createServer((c) => {
+            c.on("data", (d) => {
+              console.log("Node 18.20.4 exthost READY handshake OK (" + d.length + " bytes)");
+              srv.close();
+              child.kill();
+              process.exit(0);
+            });
+          });
+          srv.listen(sock);
+          const child = spawn(process.execPath, ["android/app/src/main/assets/app/out-exthost/bootstrap-exthost.js", "--skipWorkspaceStorageLock"], {
+            env: { ...process.env, VSCODE_EXTHOST_IPC_HOOK: sock, VSCODE_HANDLES_UNCAUGHT_ERRORS: "true", DO_NOT_TRACK: "1" },
+            stdio: ["ignore", "inherit", "inherit"],
+          });
+          child.on("exit", (code) => { console.error("Node 18 exthost exited early:", code); process.exit(code || 1); });
+          setTimeout(() => { console.error("Node 18 exthost smoke test timed out"); child.kill(); process.exit(2); }, 15000);
+          '
+
       - name: Locate Android NDK and build librscode_android.so
         run: |
           NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"

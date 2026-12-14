@@ -61,6 +61,9 @@ impl OpenConfig {
     /// `shouldOpenNewWindow` for folders: `forceNewWindow` unless `forceReuseWindow`, else
     /// `window.openFoldersInNewWindow` `on`.
     fn folders_in_new_window(&self, setting: &Value) -> bool {
+        if cfg!(target_os = "android") {
+            return false;
+        }
         match self.force_new_window || self.force_reuse_window {
             true => self.force_new_window && !self.force_reuse_window,
             false => setting == "on",
@@ -71,6 +74,9 @@ impl OpenConfig {
     /// an extension development window; with `default` (or in one) an extension's files open in a new window except on
     /// macOS, a menu's or dialog's in this one.
     fn files_in_new_window(&self, setting: &Value, extension_development: bool) -> bool {
+        if cfg!(target_os = "android") {
+            return false;
+        }
         match self.force_new_window || self.force_reuse_window {
             true => self.force_new_window && !self.force_reuse_window,
             false if !extension_development && (setting == "on" || setting == "off") => setting == "on",

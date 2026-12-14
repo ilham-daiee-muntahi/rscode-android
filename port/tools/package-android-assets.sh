@@ -51,11 +51,44 @@ const fs = require("fs");
 const src = process.argv[1];
 const dst = process.argv[2];
 let code = fs.readFileSync(src, "utf8");
-const shim = `// RSCode Android Node 18 compatibility shim (polyfills ES2023/2024 APIs used by VS Code 1.150.0)
+const shim = `// RSCode Android Node 18 compatibility shim (polyfills ES2023/2024 + Node 19-22 APIs for nodejs-mobile v18)
 import { fileURLToPath as __rscode_ftpu } from "node:url";
 import { dirname as __rscode_dn } from "node:path";
+import { webcrypto as __rscode_webcrypto } from "node:crypto";
 const __rscode_filename = __rscode_ftpu(import.meta.url);
 const __rscode_dirname = __rscode_dn(__rscode_filename);
+if (typeof globalThis.crypto === "undefined") {
+  Object.defineProperty(globalThis, "crypto", { value: __rscode_webcrypto, configurable: true, writable: true });
+}
+// nodejs-mobile v18 builds V8 with --with-intl=none (no Unicode property escapes); patch dynamic RegExp("\\p{...}")
+(() => {
+  const OrigRegExp = globalThis.RegExp;
+  const rewritePattern = (pattern) => {
+    if (typeof pattern !== "string" || !pattern.includes("\\\\p{") && !pattern.includes("\\p{")) return pattern;
+    return pattern
+      .replace(/\\\\p\\{sc=Han\\}|\\p\\{sc=Han\\}/g, "\\u4E00-\\u9FFF")
+      .replace(/\\\\p\\{Cc\\}|\\p\\{Cc\\}/g, "\\x00-\\x1F\\x7F-\\x9F")
+      .replace(/\\\\p\\{Co\\}|\\p\\{Co\\}/g, "\\uE000-\\uF8FF")
+      .replace(/\\\\p\\{L\\}|\\p\\{L\\}/g, "A-Za-z\\u00C0-\\u024F\\u0370-\\u03FF\\u0400-\\u04FF\\u4E00-\\u9FFF")
+      .replace(/\\\\p\\{N\\}|\\p\\{N\\}/g, "0-9")
+      .replace(/\\\\p\\{M\\}|\\p\\{M\\}/g, "\\u0300-\\u036F")
+      .replace(/\\\\p\\{P\\}|\\p\\{P\\}/g, "\\x21-\\x2F\\x3A-\\x40\\x5B-\\x60\\x7B-\\x7E")
+      .replace(/\\\\p\\{S\\}|\\p\\{S\\}/g, "\\x24\\x2B\\x3C-\\x3E\\x5E\\x60\\x7C\\x7E");
+  };
+  function PatchedRegExp(pattern, flags) {
+    try {
+      return new OrigRegExp(pattern, flags);
+    } catch (err) {
+      if (typeof pattern === "string" && pattern.includes("\\p{")) {
+        return new OrigRegExp(rewritePattern(pattern), flags);
+      }
+      throw err;
+    }
+  }
+  PatchedRegExp.prototype = OrigRegExp.prototype;
+  Object.setPrototypeOf(PatchedRegExp, OrigRegExp);
+  globalThis.RegExp = PatchedRegExp;
+})();
 if (typeof Promise.withResolvers !== "function") {
   Promise.withResolvers = function withResolvers() {
     let resolve, reject;
@@ -125,8 +158,45 @@ if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any !== "function")
   };
 }
 `;
+// 1. Replace Node 20.11+ import.meta.dirname / filename
 code = code.replace(/\bimport\.meta\.dirname\b/g, "__rscode_dirname");
 code = code.replace(/\bimport\.meta\.filename\b/g, "__rscode_filename");
+// 2. Replace Unicode property escapes for nodejs-mobile --with-intl=none V8 build
+const unicodeMap = [
+  ["\\p{sc=Han}", "\\u4E00-\\u9FFF"],
+  ["\\p{Cc}", "\\x00-\\x1F\\x7F-\\x9F"],
+  ["\\p{Co}", "\\uE000-\\uF8FF"],
+  ["\\p{L}", "A-Za-z\\u00C0-\\u024F\\u0370-\\u03FF\\u0400-\\u04FF\\u4E00-\\u9FFF"],
+  ["\\p{N}", "0-9"],
+  ["\\p{M}", "\\u0300-\\u036F"],
+  ["\\p{P}", "\\x21-\\x2F\\x3A-\\x40\\x5B-\\x60\\x7B-\\x7E"],
+  ["\\p{S}", "\\x24\\x2B\\x3C-\\x3E\\x5E\\x60\\x7C\\x7E"],
+];
+code = code.replace(/\/\\p\{Cc\}\/u/g, "/[\\x00-\\x1F\\x7F-\\x9F]/u");
+code = code.replace(/\|\\p\{sc=Han\}\|/g, "|[\\u4E00-\\u9FFF]|");
+for (const [k, v] of unicodeMap) {
+  const ek = "\\" + k;
+  const ev = v.replace(/\\/g, "\\\\");
+  code = code.split(ek).join(ev);
+  code = code.split(k).join(v);
+}
+// 3. Stub Node 22.8+ compile cache exports from node:module
+code = code.replace(
+  /import\s*\{([^}]*enableCompileCache[^}]*)\}\s*from\s*["\x27](?:node:)?module["\x27];?/g,
+  (_m, spec) => {
+    const bindings = spec.split(",").map((s) => s.trim()).filter(Boolean).map((s) => {
+      const parts = s.split(/\s+as\s+/);
+      return [parts[0].trim(), (parts[1] || parts[0]).trim()];
+    });
+    return bindings.map(([orig, local]) => {
+      if (orig === "constants") return `const ${local} = { compileCacheStatus: { FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 } };`;
+      if (orig === "enableCompileCache") return `const ${local} = () => ({ status: 3, message: "compile cache disabled on Node 18" });`;
+      if (orig === "flushCompileCache") return `const ${local} = () => {};`;
+      if (orig === "getCompileCacheDir") return `const ${local} = () => undefined;`;
+      return `const ${local} = undefined;`;
+    }).join("\n");
+  }
+);
 fs.writeFileSync(dst, shim + "\n" + code, "utf8");
 console.log(`Patched bootstrap-exthost.js for Node 18 (${fs.statSync(dst).size} bytes)`);
 ' "$ROOT/out-exthost/bootstrap-exthost.js" "$OUT/out-exthost/bootstrap-exthost.js"

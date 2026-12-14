@@ -8,7 +8,22 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+static DEBUG_OVERLAY_HANDLER: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Registers the Android callback that opens the native diagnostic overlay panel.
+pub fn set_android_debug_overlay_handler(handler: Arc<dyn Fn() + Send + Sync>) {
+    let _ = DEBUG_OVERLAY_HANDLER.set(handler);
+}
+
+/// Opens the native Android diagnostic overlay panel (invoked from Settings / Gear menu / Command Palette).
+pub fn open_android_debug_overlay() {
+    if let Some(handler) = DEBUG_OVERLAY_HANDLER.get() {
+        handler();
+    }
+}
 
 use anyhow::Context as _;
 use chrono::Utc;

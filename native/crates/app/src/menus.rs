@@ -462,6 +462,8 @@ const WORKBENCH_MENUS: &[Row] = &[
     (MenuId::GlobalActivity, None, "workbench.action.openGlobalKeybindings", "Keyboard Shortcuts", "2_configuration", 4., None, None),
     (MenuId::GlobalActivity, None, "workbench.action.openSnippets", "Snippets", "2_configuration", 5., None, None),
     (MenuId::GlobalActivity, Some(MenuId::ThemesSubMenu), "", "Themes", "2_configuration", 7., None, None),
+    #[cfg(target_os = "android")]
+    (MenuId::GlobalActivity, None, "rscode.android.openDebugOverlay", "Open Debug Overlay", "9_android", 1., None, None),
     // update.ts `appendUpdateMenuItems`; Installing Update... and Cancelling Update... are for states macOS does not
     // reach in the port (crate::update::State).
     (MenuId::GlobalActivity, None, "update.check", "Check for Updates...", "7_update", 0., Some("updateState == 'idle'"), None),

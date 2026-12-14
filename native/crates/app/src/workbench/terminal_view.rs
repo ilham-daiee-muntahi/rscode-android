@@ -117,6 +117,10 @@ pub struct TerminalView {
     pub(super) initial_hint_dismissed: std::collections::HashSet<u32>,
     /// Where the title's "..." painted, the anchor of its menu.
     more_actions_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Sticky Android extra-keys modifiers and current IME composing text.
+    pub(super) android_ctrl: bool,
+    pub(super) android_alt: bool,
+    pub(super) ime_composing: String,
 }
 
 #[derive(Default)]
@@ -241,6 +245,9 @@ impl TerminalView {
             extension_links: Default::default(),
             initial_hint_dismissed: Default::default(),
             more_actions_bounds: Default::default(),
+            android_ctrl: false,
+            android_alt: false,
+            ime_composing: String::new(),
         }
     }
 
@@ -1736,16 +1743,145 @@ impl Workbench {
             panes = panes.children(self.terminal_find_widget(window, cx)).children(self.terminal_suggest_widget(window, cx));
         }
         let tabs_left = self.setting("terminal.integrated.tabs.location") == "left";
-        div()
+        let main_row = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .when(tabs_left, |body| body.flex_row_reverse())
+            .child(panes)
+            .when(self.terminal_tabs_shown(), |body| body.child(self.terminal_tabs_list(tabs_left, window.current_view(), cx)));
+        let body = div()
             .id("terminal-view")
             .track_focus(&view.focus)
             .flex_1()
             .min_h_0()
             .flex()
+            .flex_col()
             .bg(background)
-            .when(tabs_left, |body| body.flex_row_reverse())
-            .child(panes)
-            .when(self.terminal_tabs_shown(), |body| body.child(self.terminal_tabs_list(tabs_left, window.current_view(), cx)))
+            .child(main_row);
+        #[cfg(target_os = "android")]
+        let body = body.child(self.android_terminal_extra_keys(cx));
+        body
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_terminal_extra_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ctrl_on = self.terminal_view.android_ctrl;
+        let alt_on = self.terminal_view.android_alt;
+        let bg = self.color("panel.background");
+        let border = self.color("panel.border");
+        let fg = self.color("foreground");
+        let active_bg = self.color("button.background");
+        let active_fg = self.color("button.foreground");
+        let key_bg = self.color("toolbar.hoverBackground");
+
+        let keys: [(&str, &str, Option<&[u8]>); 11] = [
+            ("esc", "ESC", Some(b"\x1b")),
+            ("tab", "TAB", Some(b"\t")),
+            ("ctrl", "CTRL", None),
+            ("alt", "ALT", None),
+            ("left", "←", Some(b"\x1b[D")),
+            ("down", "↓", Some(b"\x1b[B")),
+            ("up", "↑", Some(b"\x1b[A")),
+            ("right", "→", Some(b"\x1b[C")),
+            ("slash", "/", Some(b"/")),
+            ("dash", "-", Some(b"-")),
+            ("pipe", "|", Some(b"|")),
+        ];
+
+        let mut bar = div()
+            .h(px(34.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(6.))
+            .bg(bg)
+            .border_t_1()
+            .border_color(border);
+
+        for (idx, (id_name, label, seq)) in keys.into_iter().enumerate() {
+            let is_active = (id_name == "ctrl" && ctrl_on) || (id_name == "alt" && alt_on);
+            let btn = div()
+                .id(("android-term-key", idx))
+                .flex_1()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .bg(if is_active { active_bg } else { key_bg })
+                .text_color(if is_active { active_fg } else { fg })
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |workbench, _, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&workbench.terminal_view.focus, cx);
+                        match (id_name, seq) {
+                            ("ctrl", _) => {
+                                workbench.terminal_view.android_ctrl = !workbench.terminal_view.android_ctrl;
+                            }
+                            ("alt", _) => {
+                                workbench.terminal_view.android_alt = !workbench.terminal_view.android_alt;
+                            }
+                            (_, Some(bytes)) => {
+                                workbench.send_bytes_to_active_terminal(bytes, cx);
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child(label);
+            bar = bar.child(btn);
+        }
+        bar
+    }
+
+    pub(super) fn send_bytes_to_active_terminal(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        let Some(id) = self.terminal_view.active_instance_id() else { return };
+        if let Some(instance) = self.terminal_view.instance_mut(id) {
+            instance.input(bytes);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn send_ime_text_to_active_terminal(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(text.len() + 2);
+        let ctrl = std::mem::take(&mut self.terminal_view.android_ctrl);
+        let alt = std::mem::take(&mut self.terminal_view.android_alt);
+        if alt {
+            out.push(0x1b);
+        }
+        if ctrl && text.len() == 1 {
+            let b = text.as_bytes()[0];
+            let mapped = match b {
+                b'a'..=b'z' => b - b'a' + 1,
+                b'A'..=b'Z' => b - b'A' + 1,
+                b'[' => 27,
+                b'\\' => 28,
+                b']' => 29,
+                b'^' | b'6' => 30,
+                b'_' | b'/' => 31,
+                b' ' => 0,
+                other => other,
+            };
+            out.push(mapped);
+        } else {
+            for b in text.bytes() {
+                if b == b'\n' {
+                    out.push(b'\r');
+                } else {
+                    out.push(b);
+                }
+            }
+        }
+        self.send_bytes_to_active_terminal(&out, cx);
     }
 
     pub(super) fn terminal_pane(&self, id: u32, border_left: bool, border: gpui::Rgba, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1791,6 +1927,9 @@ impl Workbench {
         let cursor_inactive_style = self.setting("terminal.integrated.cursorStyleInactive");
         let find_matches = if self.terminal_view.active_instance_id() == Some(id) { self.terminal_view.find.matches.clone() } else { Vec::new() };
         let focused = self.terminal_view.focus.is_focused(window) && self.terminal_view.active_instance_id() == Some(id);
+        if self.terminal_view.active_instance_id() == Some(id) {
+            window.handle_input(&self.terminal_view.focus, gpui::ElementInputHandler::new(bounds, cx.entity()), cx);
+        }
         // xterm `isCursorInitialized`: no cursor until the terminal was focused, typed into or switched screens.
         let cursor_initialized = self.terminal_view.instance_mut(id).is_some_and(|instance| {
             instance.cursor_initialized |= focused || instance.term.mode().contains(TermMode::ALT_SCREEN);
