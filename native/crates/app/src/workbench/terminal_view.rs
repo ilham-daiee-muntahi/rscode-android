@@ -1775,18 +1775,18 @@ impl Workbench {
         let active_fg = self.color("button.foreground");
         let key_bg = self.color("toolbar.hoverBackground");
 
-        let keys: [(&str, &str, Option<&[u8]>); 11] = [
-            ("esc", "ESC", Some(b"\x1b")),
-            ("tab", "TAB", Some(b"\t")),
+        let keys: [(&str, &str, Option<&str>); 11] = [
+            ("esc", "ESC", Some("\x1b")),
+            ("tab", "TAB", Some("\t")),
             ("ctrl", "CTRL", None),
             ("alt", "ALT", None),
-            ("left", "←", Some(b"\x1b[D")),
-            ("down", "↓", Some(b"\x1b[B")),
-            ("up", "↑", Some(b"\x1b[A")),
-            ("right", "→", Some(b"\x1b[C")),
-            ("slash", "/", Some(b"/")),
-            ("dash", "-", Some(b"-")),
-            ("pipe", "|", Some(b"|")),
+            ("left", "←", Some("\x1b[D")),
+            ("down", "↓", Some("\x1b[B")),
+            ("up", "↑", Some("\x1b[A")),
+            ("right", "→", Some("\x1b[C")),
+            ("slash", "/", Some("/")),
+            ("dash", "-", Some("-")),
+            ("pipe", "|", Some("|")),
         ];
 
         let mut bar = div()
@@ -1826,8 +1826,8 @@ impl Workbench {
                             ("alt", _) => {
                                 workbench.terminal_view.android_alt = !workbench.terminal_view.android_alt;
                             }
-                            (_, Some(bytes)) => {
-                                workbench.send_bytes_to_active_terminal(bytes, cx);
+                            (_, Some(seq_str)) => {
+                                workbench.send_str_to_active_terminal(seq_str, cx);
                             }
                             _ => {}
                         }
@@ -1840,10 +1840,10 @@ impl Workbench {
         bar
     }
 
-    pub(super) fn send_bytes_to_active_terminal(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+    pub(super) fn send_str_to_active_terminal(&mut self, data: &str, cx: &mut Context<Self>) {
         let Some(id) = self.terminal_view.active_instance_id() else { return };
         if let Some(instance) = self.terminal_view.instance_mut(id) {
-            instance.input(bytes);
+            instance.input(data);
             cx.notify();
         }
     }
@@ -1852,11 +1852,11 @@ impl Workbench {
         if text.is_empty() {
             return;
         }
-        let mut out = Vec::with_capacity(text.len() + 2);
+        let mut out = String::with_capacity(text.len() + 2);
         let ctrl = std::mem::take(&mut self.terminal_view.android_ctrl);
         let alt = std::mem::take(&mut self.terminal_view.android_alt);
         if alt {
-            out.push(0x1b);
+            out.push('\x1b');
         }
         if ctrl && text.len() == 1 {
             let b = text.as_bytes()[0];
@@ -1871,17 +1871,17 @@ impl Workbench {
                 b' ' => 0,
                 other => other,
             };
-            out.push(mapped);
+            out.push(mapped as char);
         } else {
-            for b in text.bytes() {
-                if b == b'\n' {
-                    out.push(b'\r');
+            for ch in text.chars() {
+                if ch == '\n' {
+                    out.push('\r');
                 } else {
-                    out.push(b);
+                    out.push(ch);
                 }
             }
         }
-        self.send_bytes_to_active_terminal(&out, cx);
+        self.send_str_to_active_terminal(&out, cx);
     }
 
     pub(super) fn terminal_pane(&self, id: u32, border_left: bool, border: gpui::Rgba, cx: &mut Context<Self>) -> impl IntoElement {

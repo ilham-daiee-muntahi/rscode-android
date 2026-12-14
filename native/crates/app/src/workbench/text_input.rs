@@ -224,8 +224,8 @@ impl EntityInputHandler for Workbench {
             let prev = std::mem::take(&mut self.terminal_view.ime_composing);
             let bs_count = prev.chars().count();
             if bs_count > 0 {
-                let bs = vec![0x7f; bs_count];
-                self.send_bytes_to_active_terminal(&bs, cx);
+                let bs = "\x7f".repeat(bs_count);
+                self.send_str_to_active_terminal(&bs, cx);
             }
             self.send_ime_text_to_active_terminal(text, cx);
             return;
@@ -263,8 +263,8 @@ impl EntityInputHandler for Workbench {
             let common_chars = prev.chars().zip(new_text.chars()).take_while(|(a, b)| a == b).count();
             let bs_count = prev.chars().count().saturating_sub(common_chars);
             if bs_count > 0 {
-                let bs = vec![0x7f; bs_count];
-                self.send_bytes_to_active_terminal(&bs, cx);
+                let bs = "\x7f".repeat(bs_count);
+                self.send_str_to_active_terminal(&bs, cx);
             }
             let suffix: String = new_text.chars().skip(common_chars).collect();
             self.send_ime_text_to_active_terminal(&suffix, cx);
