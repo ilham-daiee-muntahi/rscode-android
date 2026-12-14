@@ -224,11 +224,21 @@ impl AndroidWindow {
         registry.borrow_mut().push(Rc::downgrade(&inner));
         Self { inner, registry }
     }
+
+    pub(crate) fn attach_surface_silent(
+        &self,
+        surface: SurfaceHandle,
+        width_px: u32,
+        height_px: u32,
+        scale_factor: f32,
+    ) {
+        self.inner
+            .attach_surface_silent(surface, width_px, height_px, scale_factor);
+    }
 }
 
 impl Drop for AndroidWindow {
     fn drop(&mut self) {
-        self.inner.detach_surface();
         self.inner.on_request_frame.clear();
         self.inner.on_input.clear();
         self.inner.on_active_status_change.clear();
@@ -242,12 +252,16 @@ impl Drop for AndroidWindow {
         self.inner.on_appearance_changed.clear();
         self.inner.on_insets_changed.clear();
         self.inner.back_handler.clear();
+        // Detach silently: `Window::remove_window` drops `AndroidWindow` while `App` is
+        // mutably borrowed, so firing `on_visibility_change` here would re-enter `App`.
+        self.inner.detach_surface_silent();
+        let self_ptr = Rc::as_ptr(&self.inner);
+        self.registry
+            .borrow_mut()
+            .retain(|entry| entry.strong_count() > 0 && !std::ptr::eq(entry.as_ptr(), self_ptr));
         if let Some(on_close) = self.inner.on_close.take() {
             on_close();
         }
-        self.registry
-            .borrow_mut()
-            .retain(|entry| entry.strong_count() > 0);
     }
 }
 
@@ -283,6 +297,29 @@ impl AndroidWindowInner {
         width_px: u32,
         height_px: u32,
         scale_factor: f32,
+    ) {
+        self.attach_surface_inner(surface, width_px, height_px, scale_factor, true);
+    }
+
+    /// Attaches the Android surface and initializes `WgpuRenderer` without invoking GPUI
+    /// `App`-borrowing callbacks (safe while `App` is mutably borrowed in `open_window`).
+    pub fn attach_surface_silent(
+        &self,
+        surface: SurfaceHandle,
+        width_px: u32,
+        height_px: u32,
+        scale_factor: f32,
+    ) {
+        self.attach_surface_inner(surface, width_px, height_px, scale_factor, false);
+    }
+
+    fn attach_surface_inner(
+        &self,
+        surface: SurfaceHandle,
+        width_px: u32,
+        height_px: u32,
+        scale_factor: f32,
+        notify: bool,
     ) {
         let scale = scale_factor.max(0.5);
         let width_px = width_px.max(1);
@@ -333,9 +370,11 @@ impl AndroidWindowInner {
         self.force_next_render.set(true);
         self.frame_pending.set(false);
         self.visibility.set(WindowVisibility::Visible);
-        self.on_visibility_change
-            .with(|cb| cb(WindowVisibility::Visible));
-        self.on_resize.with(|cb| cb(new_size, scale));
+        if notify {
+            self.on_visibility_change
+                .with(|cb| cb(WindowVisibility::Visible));
+            self.on_resize.with(|cb| cb(new_size, scale));
+        }
         self.request_host_frame();
     }
 
@@ -359,14 +398,20 @@ impl AndroidWindowInner {
     }
 
     pub fn detach_surface(&self) {
+        self.detach_surface_silent();
+        self.on_visibility_change
+            .with(|cb| cb(WindowVisibility::Hidden));
+    }
+
+    /// Unconfigures and releases the Android surface without invoking GPUI `App`-borrowing
+    /// callbacks (safe while `App` is mutably borrowed in `open_window` or `Drop`).
+    pub fn detach_surface_silent(&self) {
         if let Some(renderer) = self.renderer.borrow_mut().as_mut() {
             renderer.unconfigure_surface();
         }
         *self.raw_window.borrow_mut() = None;
         self.frame_pending.set(false);
         self.visibility.set(WindowVisibility::Hidden);
-        self.on_visibility_change
-            .with(|cb| cb(WindowVisibility::Hidden));
     }
 
     pub fn set_appearance(&self, appearance: WindowAppearance) {
@@ -939,7 +984,9 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn activate(&self) {
-        self.inner.set_active(true);
+        // Update active state without synchronously firing `on_active_status_change`, since
+        // GPUI calls `PlatformWindow::activate` while `App` is already mutably borrowed.
+        self.inner.active.set(true);
     }
 
     fn is_active(&self) -> bool {

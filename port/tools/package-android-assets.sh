@@ -157,6 +157,41 @@ if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any !== "function")
     return ctrl.signal;
   };
 }
+// nodejs-mobile v18 builds V8 with --with-intl=none; provide minimal Intl fallback for safeIntl helpers
+if (typeof globalThis.Intl === "undefined") {
+  globalThis.Intl = {
+    Collator: class Collator {
+      constructor(_locales, options) { this._numeric = Boolean(options && options.numeric); }
+      compare(a, b) {
+        const sa = String(a), sb = String(b);
+        return sa < sb ? -1 : sa > sb ? 1 : 0;
+      }
+      resolvedOptions() { return { locale: "en-US", numeric: this._numeric }; }
+    },
+    DateTimeFormat: class DateTimeFormat {
+      format(d) { return new Date(d).toISOString(); }
+      resolvedOptions() { return { locale: "en-US", timeZone: "UTC" }; }
+    },
+    NumberFormat: class NumberFormat {
+      format(n) { return String(n); }
+      resolvedOptions() { return { locale: "en-US" }; }
+    },
+    Segmenter: class Segmenter {
+      static supportedLocalesOf() { return []; }
+      segment(s) {
+        const str = String(s);
+        return Array.from(str, (segment, index) => ({ segment, index, input: str }));
+      }
+    },
+    Locale: class Locale {
+      constructor(tag) {
+        this.baseName = String(tag || "en");
+        this.language = this.baseName.split("-")[0];
+      }
+      toString() { return this.baseName; }
+    },
+  };
+}
 `;
 // 1. Replace Node 20.11+ import.meta.dirname / filename
 code = code.replace(/\bimport\.meta\.dirname\b/g, "__rscode_dirname");
@@ -196,6 +231,29 @@ code = code.replace(
       return `const ${local} = undefined;`;
     }).join("\n");
   }
+);
+// 4. Guard Node 22.15+ module.registerHooks (ESM loader hook) on Node 18; CJS require("vscode") hook stays active.
+const beforeRegisterHooks = code;
+code = code.replace(
+  /\b(\w+)\.registerHooks\s*\(/g,
+  "(typeof $1.registerHooks === \"function\" ? $1.registerHooks.bind($1) : () => ({ deregister() {} }))("
+);
+if (code === beforeRegisterHooks) {
+  console.warn("Warning: module.registerHooks call site not found in bootstrap-exthost.js");
+}
+// 5. Guard Node 21+ globalThis.WebSocket patching when WebSocket is absent on Node 18.
+const beforeWsPatch = code;
+code = code.replace(
+  /if\s*\(\s*!globalThis\.__vscodeOriginalWebSocket\s*\)/g,
+  "if (!globalThis.__vscodeOriginalWebSocket && typeof globalThis.WebSocket === \"function\")"
+);
+if (code === beforeWsPatch) {
+  console.warn("Warning: patchGlobalWebSocket guard target not found in bootstrap-exthost.js");
+}
+// 6. Skip native-only @vscode/native-watchdog on Android (the 1s process.kill(parentPid, 0) interval above still monitors parentPid).
+code = code.replace(
+  /if\s*\(\s*!process\.versions\.bun\s*\)\s*\{\s*try\s*\{\s*watchdog\s*=\s*\w+\(["\x27]@vscode\/native-watchdog["\x27]\)/,
+  (m) => m.replace("!process.versions.bun", "!process.versions.bun && process.platform !== \"android\"")
 );
 fs.writeFileSync(dst, shim + "\n" + code, "utf8");
 console.log(`Patched bootstrap-exthost.js for Node 18 (${fs.statSync(dst).size} bytes)`);

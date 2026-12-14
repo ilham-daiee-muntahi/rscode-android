@@ -268,7 +268,13 @@ fn run_extension_host(
     session.main_thread = Some(Box::new(main_thread));
     session.notify("ExtHostStatusBar", "$acceptStaticEntries", vec![json!(main_thread_status_bar::static_entry_dtos(&extensions))]);
     perf::mark("code/willStartExtensionHost");
-    session.start(&extensions, workspace.as_ref().map(|workspace| workspace_data(&init, workspace)))?;
+    if let Err(error) = session.start(&extensions, workspace.as_ref().map(|workspace| workspace_data(&init, workspace))) {
+        #[cfg(target_os = "android")]
+        for entry in &session.log.console {
+            let _ = status.unbounded_send(format!("host log: {entry}"));
+        }
+        return Err(error);
+    }
     perf::mark("code/didStartExtensionHost");
     // A copy of every manifest (3 MB for the built-ins); the loop below runs for the window's life.
     drop(init);

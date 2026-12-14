@@ -17,6 +17,7 @@ use gpui::{
 };
 use gpui_wgpu::GpuContext;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -52,6 +53,7 @@ pub struct AndroidPlatform {
     windows: Rc<RefCell<Vec<Weak<AndroidWindowInner>>>>,
     pending_surface: RefCell<Option<PendingSurface>>,
     pending_insets: RefCell<Option<AndroidInsets>>,
+    deferred_events: RefCell<VecDeque<HostEvent>>,
     appearance: Cell<WindowAppearance>,
     launched: Cell<bool>,
     quit_requested: Cell<bool>,
@@ -103,6 +105,7 @@ impl AndroidPlatform {
             windows: Rc::new(RefCell::new(Vec::new())),
             pending_surface: RefCell::new(None),
             pending_insets: RefCell::new(None),
+            deferred_events: RefCell::new(VecDeque::new()),
             appearance: Cell::new(appearance),
             launched: Cell::new(false),
             quit_requested: Cell::new(false),
@@ -120,6 +123,86 @@ impl AndroidPlatform {
         let mut windows = self.windows.borrow_mut();
         windows.retain(|weak| weak.strong_count() > 0);
         windows.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    fn pop_deferred_event(&self) -> Option<HostEvent> {
+        self.deferred_events.borrow_mut().pop_front()
+    }
+
+    fn perform_quit(&self) {
+        let should_quit = self.on_quit.with(|cb| cb()).unwrap_or(true);
+        if should_quit {
+            self.quit_requested.set(true);
+            host::notify_main_loop();
+            if let Some(callbacks) = host::callbacks() {
+                callbacks.quit();
+            }
+        }
+    }
+
+    /// Extracts queued surface, inset, and appearance updates without invoking any GPUI
+    /// `App`-borrowing callbacks. Safe while `App` is mutably borrowed (e.g. `open_window`);
+    /// all other events are preserved in `self.deferred_events` for the main loop.
+    fn drain_pending_surface_events(&self) {
+        let mut queued = Vec::new();
+        host::drain_events(&mut queued);
+        if queued.is_empty() {
+            return;
+        }
+        let mut deferred = self.deferred_events.borrow_mut();
+        for event in queued {
+            match event {
+                HostEvent::SurfaceCreated {
+                    surface,
+                    width_px,
+                    height_px,
+                    scale_factor,
+                } => {
+                    self.display.update(width_px, height_px, scale_factor);
+                    *self.pending_surface.borrow_mut() = Some(PendingSurface {
+                        surface,
+                        width_px,
+                        height_px,
+                        scale_factor,
+                    });
+                }
+                HostEvent::SurfaceResized {
+                    width_px,
+                    height_px,
+                    scale_factor,
+                } => {
+                    self.display.update(width_px, height_px, scale_factor);
+                    if let Some(pending) = self.pending_surface.borrow_mut().as_mut() {
+                        pending.width_px = width_px;
+                        pending.height_px = height_px;
+                        pending.scale_factor = scale_factor;
+                    }
+                }
+                HostEvent::SurfaceDestroyed(ack) => {
+                    *self.pending_surface.borrow_mut() = None;
+                    let _ = ack.send(());
+                }
+                HostEvent::InsetsChanged(insets) => {
+                    *self.pending_insets.borrow_mut() = Some(insets);
+                }
+                HostEvent::AppearanceChanged { dark_mode } => {
+                    let appearance = if dark_mode {
+                        WindowAppearance::Dark
+                    } else {
+                        WindowAppearance::Light
+                    };
+                    self.appearance.set(appearance);
+                }
+                other => {
+                    deferred.push_back(other);
+                }
+            }
+        }
+        let has_deferred = !deferred.is_empty();
+        drop(deferred);
+        if has_deferred {
+            host::notify_main_loop();
+        }
     }
 
     fn drain_main_runnables(&self) {
@@ -290,7 +373,7 @@ impl AndroidPlatform {
                 self.on_open_urls.with(|cb| cb(urls));
             }
             HostEvent::Quit => {
-                self.quit();
+                self.perform_quit();
             }
         }
     }
@@ -319,7 +402,6 @@ impl Platform for AndroidPlatform {
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         host::report_status("Waiting for Android surface...");
         let mut host_events = Vec::new();
-        let mut deferred_events = Vec::new();
         while self.pending_surface.borrow().is_none() && !self.quit_requested.get() {
             host::drain_events(&mut host_events);
             for event in host_events.drain(..) {
@@ -333,7 +415,7 @@ impl Platform for AndroidPlatform {
                         self.handle_host_event(event);
                     }
                     other => {
-                        deferred_events.push(other);
+                        self.deferred_events.borrow_mut().push_back(other);
                     }
                 }
                 if self.quit_requested.get() {
@@ -351,19 +433,30 @@ impl Platform for AndroidPlatform {
             host::report_status("Surface ready, launching workbench...");
             on_finish_launching();
             self.launched.set(true);
-            for event in deferred_events.drain(..) {
+            while let Some(event) = self.pop_deferred_event() {
                 self.handle_host_event(event);
                 if self.quit_requested.get() {
                     break;
                 }
             }
-            host::report_status("Workbench launched, requesting first frame...");
-            for window in self.live_windows() {
-                window.request_host_frame();
+            if !self.quit_requested.get() {
+                host::report_status("Workbench launched, requesting first frame...");
+                for window in self.live_windows() {
+                    window.request_host_frame();
+                }
             }
         }
 
         while !self.quit_requested.get() {
+            while let Some(event) = self.pop_deferred_event() {
+                self.handle_host_event(event);
+                if self.quit_requested.get() {
+                    break;
+                }
+            }
+            if self.quit_requested.get() {
+                break;
+            }
             host::drain_events(&mut host_events);
             for event in host_events.drain(..) {
                 self.handle_host_event(event);
@@ -375,19 +468,18 @@ impl Platform for AndroidPlatform {
             if self.quit_requested.get() {
                 break;
             }
-            host::wait_for_event_or_wakeup(|| !self.main_receiver.borrow().is_empty());
+            host::wait_for_event_or_wakeup(|| {
+                !self.main_receiver.borrow().is_empty()
+                    || !self.deferred_events.borrow().is_empty()
+            });
         }
     }
 
     fn quit(&self) {
-        let should_quit = self.on_quit.with(|cb| cb()).unwrap_or(true);
-        if should_quit {
-            self.quit_requested.set(true);
-            host::notify_main_loop();
-            if let Some(callbacks) = host::callbacks() {
-                callbacks.quit();
-            }
-        }
+        // Defer shutdown to the main loop: GPUI calls `Platform::quit` while `App` is
+        // mutably borrowed, so invoking `on_quit` synchronously would fail `try_borrow_mut`.
+        self.deferred_events.borrow_mut().push_back(HostEvent::Quit);
+        host::notify_main_loop();
     }
 
     fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<OsString>) {}
@@ -421,45 +513,44 @@ impl Platform for AndroidPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
+        // Release the surface from any previous live AndroidWindow before creating the new
+        // window's WgpuRenderer so Vulkan never sees two surfaces bound to one ANativeWindow.
+        // Must stay silent because `App` is already mutably borrowed during `open_window`.
+        for existing in self.live_windows() {
+            existing.detach_surface_silent();
+        }
+
+        // Extract any queued surface/inset/appearance updates before creating the new window
+        // (without invoking GPUI `App` callbacks) so `gpui::Window::new()` binds to the live
+        // `WgpuAtlas` instead of `HeadlessAtlas`.
+        self.drain_pending_surface_events();
+
+        let scale = self
+            .pending_surface
+            .borrow()
+            .as_ref()
+            .map_or_else(|| host::initial_display().scale_factor, |p| p.scale_factor)
+            .max(0.5);
         let insets = self
             .pending_insets
             .borrow_mut()
             .take()
-            .map(|raw| {
-                let scale = host::initial_display().scale_factor.max(0.5);
-                gpui::WindowInsets {
-                    safe_area: gpui::Edges {
-                        top: gpui::px(raw.top_px / scale),
-                        right: gpui::px(raw.right_px / scale),
-                        bottom: gpui::px(raw.bottom_px / scale),
-                        left: gpui::px(raw.left_px / scale),
-                    },
-                    ime: gpui::Edges {
-                        top: gpui::px(0.0),
-                        right: gpui::px(0.0),
-                        bottom: gpui::px(raw.ime_bottom_px / scale),
-                        left: gpui::px(0.0),
-                    },
-                    corner_radii: Default::default(),
-                }
+            .map(|raw| gpui::WindowInsets {
+                safe_area: gpui::Edges {
+                    top: gpui::px(raw.top_px / scale),
+                    right: gpui::px(raw.right_px / scale),
+                    bottom: gpui::px(raw.bottom_px / scale),
+                    left: gpui::px(raw.left_px / scale),
+                },
+                ime: gpui::Edges {
+                    top: gpui::px(0.0),
+                    right: gpui::px(0.0),
+                    bottom: gpui::px(raw.ime_bottom_px / scale),
+                    left: gpui::px(0.0),
+                },
+                corner_radii: Default::default(),
             })
             .unwrap_or_default();
-
-        // Release the surface from any previous live AndroidWindow before creating the new
-        // window's WgpuRenderer so Vulkan never sees two surfaces bound to one ANativeWindow.
-        for existing in self.live_windows() {
-            existing.detach_surface();
-        }
-
-        // Process any SurfaceCreated event already queued before creating the new window,
-        // so gpui::Window::new() binds to the live WgpuAtlas instead of HeadlessAtlas.
-        if self.pending_surface.borrow().is_none() {
-            let mut queued = Vec::new();
-            host::drain_events(&mut queued);
-            for event in queued {
-                self.handle_host_event(event);
-            }
-        }
 
         let window = AndroidWindow::new(
             self.display.clone(),
@@ -471,17 +562,17 @@ impl Platform for AndroidPlatform {
             self.windows.clone(),
         );
 
-        let active_surface = self.pending_surface.borrow().as_ref().map(|p| {
-            (p.surface.clone(), p.width_px, p.height_px, p.scale_factor)
-        });
+        let active_surface = self
+            .pending_surface
+            .borrow()
+            .as_ref()
+            .map(|p| (p.surface.clone(), p.width_px, p.height_px, p.scale_factor));
         log::info!(
             "AndroidPlatform::open_window (has_surface={})",
             active_surface.is_some()
         );
-        if let Some((surface, width_px, height_px, scale_factor)) = active_surface
-            && let Some(inner) = self.live_windows().last()
-        {
-            inner.attach_surface(surface, width_px, height_px, scale_factor);
+        if let Some((surface, width_px, height_px, scale_factor)) = active_surface {
+            window.attach_surface_silent(surface, width_px, height_px, scale_factor);
         }
 
         Ok(Box::new(window))

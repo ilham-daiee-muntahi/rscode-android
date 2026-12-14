@@ -96,23 +96,225 @@ jobs:
           const { spawn } = require("node:child_process");
           const fs = require("node:fs");
           const path = require("node:path");
+
+          const appRoot = path.resolve("android/app/src/main/assets/app");
+          const extsDir = path.join(appRoot, "extensions");
+          const userData = path.join(process.env.RUNNER_TEMP, "exthost-ci-userdata");
+          fs.mkdirSync(path.join(userData, "User/globalStorage"), { recursive: true });
+          fs.mkdirSync(path.join(userData, "User/workspaceStorage"), { recursive: true });
+          fs.mkdirSync(path.join(userData, "logs/ci/window1/exthost"), { recursive: true });
+
+          const proxyRs = fs.readFileSync("native/crates/exthost/src/proxy_ids.rs", "utf8");
+          const PROXY_NAMES = [...proxyRs.matchAll(/"([^"]+)",\s*\/\/\s*(\d+)/g)].map((m) => m[1]);
+          const proxyId = (name) => {
+            const idx = PROXY_NAMES.indexOf(name);
+            if (idx < 0) throw new Error(`Unknown proxy ${name}`);
+            return idx + 1;
+          };
+          const proxyName = (id) => PROXY_NAMES[id - 1] || `<unknown:${id}>`;
+          const fileUri = (p) => ({ $mid: 1, scheme: "file", authority: "", path: p, query: "", fragment: "" });
+          const extId = (id) => ({ value: id, _lower: id.toLowerCase() });
+
+          const descriptions = [];
+          const myExtensions = [];
+          const activationEvents = {};
+          const byLowerId = new Map();
+          for (const e of fs.readdirSync(extsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            if (!e.isDirectory()) continue;
+            const dir = path.join(extsDir, e.name);
+            const p = path.join(dir, "package.json");
+            if (!fs.existsSync(p)) continue;
+            const m = JSON.parse(fs.readFileSync(p, "utf8"));
+            const id = `${m.publisher || "undefined_publisher"}.${m.name}`;
+            m.id = id;
+            m.identifier = extId(id);
+            m.isBuiltin = true;
+            m.isUserBuiltin = false;
+            m.isUnderDevelopment = false;
+            m.extensionLocation = fileUri(dir);
+            m.targetPlatform = "undefined";
+            m.preRelease = false;
+            descriptions.push(m);
+            myExtensions.push(extId(id));
+            byLowerId.set(id.toLowerCase(), m);
+            if ((m.main || m.browser) && Array.isArray(m.activationEvents) && m.activationEvents.length) {
+              activationEvents[id.toLowerCase()] = [...m.activationEvents];
+            }
+          }
+
+          const initData = {
+            version: "1.150.0",
+            quality: "stable",
+            parentPid: process.pid,
+            environment: {
+              isExtensionDevelopmentDebug: false,
+              appName: "RSCode",
+              appHost: "desktop",
+              appRoot: fileUri(appRoot),
+              appLanguage: "en",
+              isExtensionTelemetryLoggingOnly: false,
+              appUriScheme: "rscode",
+              globalStorageHome: fileUri(path.join(userData, "User/globalStorage")),
+              workspaceStorageHome: fileUri(path.join(userData, "User/workspaceStorage")),
+              extensionLogLevel: [],
+            },
+            workspace: null,
+            extensions: { versionId: 1, allExtensions: descriptions, activationEvents, myExtensions },
+            telemetryInfo: { sessionId: "ci", machineId: "ci", sqmId: "", devDeviceId: "", firstSessionDate: "" },
+            logLevel: 3,
+            loggers: [],
+            logsLocation: fileUri(path.join(userData, "logs/ci/window1/exthost")),
+            autoStart: false,
+            remote: { isRemote: false, authority: null, connectionData: null },
+            consoleForward: { includeStack: true, logNative: false },
+            uiKind: 1,
+          };
+          const emptyModel = { contents: {}, keys: [], overrides: [] };
+          const configData = {
+            defaults: emptyModel, policy: emptyModel, application: emptyModel,
+            userLocal: emptyModel, userRemote: emptyModel, workspace: emptyModel,
+            folders: [], configurationScopes: [],
+          };
+
+          const encodeFrame = (kind, id, ack, data) => {
+            const b = Buffer.allocUnsafe(13 + data.length);
+            b[0] = kind; b.writeUInt32BE(id, 1); b.writeUInt32BE(ack, 5); b.writeUInt32BE(data.length, 9);
+            data.copy(b, 13);
+            return b;
+          };
+          const encodeReq = (req, rpcId, method, args) => {
+            const mb = Buffer.from(method, "utf8");
+            const ab = Buffer.from(JSON.stringify(args), "utf8");
+            const b = Buffer.allocUnsafe(11 + mb.length + ab.length);
+            let o = 0;
+            b[o++] = 1; b.writeUInt32BE(req, o); o += 4; b[o++] = rpcId; b[o++] = mb.length;
+            mb.copy(b, o); o += mb.length; b.writeUInt32BE(ab.length, o); o += 4; ab.copy(b, o);
+            return b;
+          };
+          const encodeSimple = (kind, req) => {
+            const b = Buffer.allocUnsafe(5); b[0] = kind; b.writeUInt32BE(req, 1); return b;
+          };
+          const encodeReplyJson = (req, val) => {
+            const jb = Buffer.from(JSON.stringify(val), "utf8");
+            const b = Buffer.allocUnsafe(9 + jb.length);
+            b[0] = 9; b.writeUInt32BE(req, 1); b.writeUInt32BE(jb.length, 5); jb.copy(b, 9);
+            return b;
+          };
+          const decodeRpc = (buf) => {
+            let o = 0;
+            const kind = buf[o++]; const req = buf.readUInt32BE(o); o += 4;
+            const readLong = () => { const n = buf.readUInt32BE(o); o += 4; const s = buf.subarray(o, o + n); o += n; return s; };
+            if (kind >= 1 && kind <= 4) {
+              const rpcId = buf[o++]; const mlen = buf[o++];
+              const method = buf.subarray(o, o + mlen).toString("utf8"); o += mlen;
+              let args = [];
+              if (kind <= 2) {
+                args = JSON.parse(readLong().toString("utf8"));
+              } else {
+                const count = buf[o++];
+                for (let i = 0; i < count; i++) {
+                  const t = buf[o++];
+                  if (t === 1) args.push(JSON.parse(readLong().toString("utf8")));
+                  else if (t === 2) args.push(readLong());
+                  else if (t === 3) { const bc = buf.readUInt32BE(o); o += 4; args.push(JSON.parse(readLong().toString("utf8"))); for (let k = 0; k < bc; k++) readLong(); }
+                  else args.push(undefined);
+                }
+              }
+              return { type: "Request", req, proxy: proxyName(rpcId), method, args };
+            }
+            if (kind === 7) return { type: "ReplyOkEmpty", req };
+            if (kind === 9) return { type: "ReplyOkJson", req, value: JSON.parse(readLong().toString("utf8")) };
+            if (kind === 11) return { type: "ReplyErrError", req, error: JSON.parse(readLong().toString("utf8")) };
+            if (kind === 12) return { type: "ReplyErrEmpty", req };
+            return { type: `Other(${kind})`, req };
+          };
+
           const sock = path.join(process.env.RUNNER_TEMP, "exthost-ci-smoke.sock");
           try { fs.unlinkSync(sock); } catch {}
+          let child;
           const srv = net.createServer((c) => {
-            c.on("data", (d) => {
-              console.log("Node 18.20.4 exthost READY handshake OK (" + d.length + " bytes)");
-              srv.close();
-              child.kill();
-              process.exit(0);
+            let rx = Buffer.alloc(0), outId = 0, inId = 0, nextReq = 0, stage = "ready", startReq = 0, latencyReq = 0;
+            const sendReg = (data) => { outId += 1; c.write(encodeFrame(1, outId, inId, data)); };
+            const sendReq = (proxy, method, args) => { nextReq += 1; sendReg(encodeReq(nextReq, proxyId(proxy), method, args)); return nextReq; };
+            c.on("data", (chunk) => {
+              rx = Buffer.concat([rx, chunk]);
+              let gotReg = false;
+              while (rx.length >= 13) {
+                const len = rx.readUInt32BE(9);
+                if (rx.length < 13 + len) break;
+                const kind = rx[0], id = rx.readUInt32BE(1), data = rx.subarray(13, 13 + len);
+                rx = rx.subarray(13 + len);
+                if (kind !== 1 || id !== inId + 1) continue;
+                inId = id; gotReg = true;
+                if (stage === "ready") {
+                  if (data.length !== 1 || data[0] !== 2) throw new Error(`Expected READY [2], got ${[...data]}`);
+                  sendReg(Buffer.from(JSON.stringify(initData), "utf8"));
+                  stage = "init";
+                  continue;
+                }
+                if (stage === "init") {
+                  if (data.length !== 1 || data[0] !== 1) throw new Error(`Expected INITIALIZED [1], got ${[...data]}`);
+                  stage = "running";
+                  sendReq("ExtHostStatusBar", "$acceptStaticEntries", [[]]);
+                  sendReq("ExtHostConfiguration", "$initializeConfiguration", [configData]);
+                  sendReq("ExtHostWorkspace", "$initializeWorkspace", [null, 1, true]);
+                  sendReq("ExtHostTelemetry", "$initializeTelemetryLevel", [0, false, { usage: false, error: false }]);
+                  sendReq("ExtHostEditorTabs", "$acceptEditorTabModel", [[{ isActive: true, viewColumn: 0, groupId: 0, tabs: [] }]]);
+                  sendReq("ExtHostFileSystemInfo", "$acceptProviderInfos", [{ $mid: 1, scheme: "file", path: "/dummy" }, 1026]);
+                  sendReq("ExtHostFileSystemInfo", "$acceptProviderInfos", [{ $mid: 1, scheme: "vscode-userdata", path: "/dummy" }, 1026]);
+                  startReq = sendReq("ExtHostExtensionService", "$startExtensionHost", [{
+                    versionId: 1, toRemove: [], toAdd: [], addActivationEvents: {}, myToRemove: [], myToAdd: [],
+                  }]);
+                  continue;
+                }
+                const msg = decodeRpc(data);
+                if (msg.type === "Request") {
+                  sendReg(encodeSimple(5, msg.req));
+                  if (msg.proxy === "MainThreadErrors" && msg.method === "$onUnexpectedError") {
+                    const errMsg = msg.args[0]?.message || JSON.stringify(msg.args[0]);
+                    if (!String(errMsg).includes("@vscode/native-watchdog")) {
+                      console.error("Unexpected exthost error:", errMsg);
+                    }
+                  }
+                  if (msg.proxy === "MainThreadWindow" && msg.method === "$getInitialState") {
+                    sendReg(encodeReplyJson(msg.req, { isFocused: true, isActive: true }));
+                  } else if (msg.proxy === "MainThreadLanguageModelTools" && msg.method === "$getTools") {
+                    sendReg(encodeReplyJson(msg.req, []));
+                  } else if (msg.proxy === "MainThreadExtensionService" && msg.method === "$getExtension") {
+                    const ext = byLowerId.get(String(msg.args[0] || "").toLowerCase());
+                    sendReg(ext ? encodeReplyJson(msg.req, ext) : encodeSimple(7, msg.req));
+                  } else if (msg.proxy === "MainThreadExtensionService" && msg.method === "$asBrowserUri") {
+                    sendReg(encodeReplyJson(msg.req, msg.args[0]));
+                  } else {
+                    sendReg(encodeSimple(7, msg.req));
+                  }
+                } else if (msg.req === startReq && msg.type.startsWith("Reply")) {
+                  if (!msg.type.startsWith("ReplyOk")) {
+                    console.error("$startExtensionHost failed:", msg);
+                    srv.close(); child.kill(); process.exit(1);
+                  }
+                  console.log(`Node 18.20.4 $startExtensionHost OK (${descriptions.length} extensions)`);
+                  latencyReq = sendReq("ExtHostExtensionService", "$test_latency", [7]);
+                } else if (msg.req === latencyReq && msg.type.startsWith("Reply")) {
+                  if (msg.type !== "ReplyOkJson" || msg.value !== 7) {
+                    console.error("$test_latency(7) unexpected reply:", msg);
+                    srv.close(); child.kill(); process.exit(1);
+                  }
+                  console.log("Node 18.20.4 $test_latency(7) = 7 OK");
+                  srv.close(); child.kill(); process.exit(0);
+                }
+              }
+              if (gotReg) c.write(encodeFrame(3, 0, inId, Buffer.alloc(0)));
             });
           });
-          srv.listen(sock);
-          const child = spawn(process.execPath, ["android/app/src/main/assets/app/out-exthost/bootstrap-exthost.js", "--skipWorkspaceStorageLock"], {
-            env: { ...process.env, VSCODE_EXTHOST_IPC_HOOK: sock, VSCODE_HANDLES_UNCAUGHT_ERRORS: "true", DO_NOT_TRACK: "1" },
-            stdio: ["ignore", "inherit", "inherit"],
+          srv.listen(sock, () => {
+            child = spawn(process.execPath, [path.join(appRoot, "out-exthost/bootstrap-exthost.js"), "--skipWorkspaceStorageLock"], {
+              env: { ...process.env, VSCODE_EXTHOST_IPC_HOOK: sock, VSCODE_HANDLES_UNCAUGHT_ERRORS: "true", DO_NOT_TRACK: "1" },
+              stdio: ["ignore", "inherit", "inherit"],
+            });
+            child.on("exit", (code) => { console.error("Node 18 exthost exited early:", code); process.exit(code || 1); });
           });
-          child.on("exit", (code) => { console.error("Node 18 exthost exited early:", code); process.exit(code || 1); });
-          setTimeout(() => { console.error("Node 18 exthost smoke test timed out"); child.kill(); process.exit(2); }, 15000);
+          setTimeout(() => { console.error("Node 18 exthost smoke test timed out waiting for $startExtensionHost/$test_latency"); if (child) child.kill(); process.exit(2); }, 20000);
           '
           "$NODE18" -e '
           const fs = require("node:fs");
