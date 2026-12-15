@@ -251,14 +251,22 @@ def main() -> int:
         stdlib_dst = usr_lib_dir / f"python{py_mm}"
         if stdlib_dst.exists():
             shutil.rmtree(stdlib_dst)
-        shutil.copytree(stdlib_src, stdlib_dst, symlinks=False)
+        shutil.copytree(stdlib_src, stdlib_dst, symlinks=False, ignore_dangling_symlinks=True)
 
         # Merge python-pip site-packages
         pip_site = pip_dir / f"data/data/com.termux/files/usr/lib/python{py_mm}/site-packages"
         if pip_site.is_dir():
             dst_site = stdlib_dst / "site-packages"
             dst_site.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(pip_site, dst_site, dirs_exist_ok=True, symlinks=False)
+            shutil.copytree(pip_site, dst_site, dirs_exist_ok=True, symlinks=False, ignore_dangling_symlinks=True)
+            # Termux python-pip symlinks certifi/cacert.pem to /data/data/com.termux/.../cert.pem;
+            # replace with our bundled cert.pem so pip HTTPS works offline/in-sandbox.
+            bundled_cert = assets_app / "usr/etc/tls/cert.pem"
+            certifi_pem = dst_site / "pip/_vendor/certifi/cacert.pem"
+            if bundled_cert.is_file() and certifi_pem.parent.is_dir():
+                if certifi_pem.exists() or certifi_pem.is_symlink():
+                    certifi_pem.unlink()
+                shutil.copy2(bundled_cert, certifi_pem)
             print("  Merged python-pip site-packages")
 
         # Merge python-ensurepip-wheels (*.whl into ensurepip/_bundled)
