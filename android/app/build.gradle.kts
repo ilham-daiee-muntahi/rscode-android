@@ -58,6 +58,11 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    // Keep underscore-prefixed Python stdlib/pip directories (compression/_common, ensurepip/_bundled, _vendor).
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*.orig:*~"
+    }
 }
 
 dependencies {
