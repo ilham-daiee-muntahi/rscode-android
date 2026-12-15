@@ -337,6 +337,8 @@ jobs:
           }
           console.log("Verified 0 dangling built-in extension JS entrypoints");
           '
+          test -f android/app/src/main/assets/app/out-exthost/android-platform-fix.cjs
+          node --check android/app/src/main/assets/app/out-exthost/android-platform-fix.cjs
 
       - name: Locate Android NDK and build librscode_android.so
         run: |
@@ -377,8 +379,11 @@ jobs:
           # Fetch Termux signed ARM64 Bionic Node 24 LTS (libnode.so + transitive usr/lib + CA bundle),
           # modeled on VSCodroid's download-node.sh + patch-default-shell.py.
           READELF="$TOOLCHAIN/bin/llvm-readelf" python3 port/tools/fetch-android-node.py
-          echo "=== libnode.so dynamic deps ==="
+          # Fetch Termux signed ARM64 Bionic Python 3 + pip + ensurepip wheels (libpython.so + stdlib + transitive usr/lib).
+          READELF="$TOOLCHAIN/bin/llvm-readelf" python3 port/tools/fetch-android-python.py
+          echo "=== libnode.so / libpython.so dynamic deps ==="
           "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libnode.so" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$JNILIBS/libpython.so" | grep -E 'NEEDED|RUNPATH|RPATH' || true
           ls -lh "$JNILIBS"
           ls -lh android/app/src/main/assets/app/usr/lib
 

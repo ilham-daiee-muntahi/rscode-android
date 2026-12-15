@@ -19,6 +19,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.system.Os
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
@@ -292,6 +293,7 @@ class MainActivity : AppCompatActivity() {
 
         val appRoot = File(filesDir, "resources/app")
         extractAssetsIfNeeded(appRoot)
+        setupToolSymlinks(appRoot)
 
         val homeDir = File(filesDir, "home").apply { mkdirs() }
         val userData = File(homeDir, ".rscode").apply { mkdirs() }
@@ -893,6 +895,37 @@ class MainActivity : AppCompatActivity() {
         dest.mkdirs()
         for (child in children) {
             copyAssetTree("$assetPath/$child", File(dest, child))
+        }
+    }
+
+    private fun setupToolSymlinks(appRoot: File) {
+        val nativeLibDir = applicationInfo.nativeLibraryDir ?: return
+        val binDir = File(appRoot, "usr/bin").apply { mkdirs() }
+        val tools = mapOf(
+            "python3" to "libpython.so",
+            "python" to "libpython.so",
+            "node" to "libnode.so",
+        )
+        for ((name, soName) in tools) {
+            val target = File(nativeLibDir, soName)
+            if (!target.exists()) continue
+            val link = File(binDir, name)
+            val linkExists = try {
+                Os.lstat(link.absolutePath)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (linkExists) {
+                val current = runCatching { Os.readlink(link.absolutePath) }.getOrNull()
+                if (current == target.absolutePath) continue
+                runCatching { link.delete() }
+            }
+            runCatching {
+                Os.symlink(target.absolutePath, link.absolutePath)
+            }.onFailure { err ->
+                onNativeStatus("Tool symlink $name failed: ${err.message}", true)
+            }
         }
     }
 }

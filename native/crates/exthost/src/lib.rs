@@ -126,28 +126,48 @@ pub fn apply_android_node_env(command: &mut Command, app_root: Option<&Path>) {
         .or_else(|| std::env::var_os("RSCODE_ANDROID_APP_ROOT").map(PathBuf::from));
 
     let mut ld_parts: Vec<PathBuf> = Vec::new();
+    let mut path_parts: Vec<String> = Vec::new();
     if let Some(ref root) = root {
-        let usr_lib = root.join("usr/lib");
+        let usr_root = root.join("usr");
+        let usr_bin = usr_root.join("bin");
+        if usr_bin.is_dir() {
+            path_parts.push(usr_bin.to_string_lossy().into_owned());
+        }
+        if usr_root.is_dir() {
+            command.env("PYTHONHOME", &usr_root);
+            command.env("PREFIX", &usr_root);
+        }
+        let usr_lib = usr_root.join("lib");
         if usr_lib.is_dir() {
-            // Put bundled Termux libs first so libnode.so binds its matching libc++_shared/ICU/OpenSSL.
+            // Put bundled Termux libs first so libnode.so / libpython.so bind matching libc++_shared/ICU/OpenSSL.
             ld_parts.push(usr_lib);
         }
-        let cert_file = root.join("usr/etc/tls/cert.pem");
+        let cert_file = usr_root.join("etc/tls/cert.pem");
         if cert_file.is_file() {
             command.env("SSL_CERT_FILE", &cert_file);
         }
-        let cert_dir = root.join("usr/etc/tls");
+        let cert_dir = usr_root.join("etc/tls");
         if cert_dir.is_dir() {
             command.env("SSL_CERT_DIR", &cert_dir);
         }
     }
     if let Some(ref native) = native_dir {
         ld_parts.push(native.clone());
-        let path_val = match std::env::var("PATH") {
-            Ok(existing) if !existing.is_empty() => format!("{}:{existing}:/system/bin", native.display()),
-            _ => format!("{}:/system/bin", native.display()),
-        };
-        command.env("PATH", path_val);
+        path_parts.push(native.to_string_lossy().into_owned());
+    }
+    if let Ok(existing) = std::env::var("PATH")
+        && !existing.is_empty()
+    {
+        for part in existing.split(':') {
+            if !part.is_empty() && !path_parts.iter().any(|p| p == part) {
+                path_parts.push(part.to_owned());
+            }
+        }
+    } else {
+        path_parts.push("/system/bin".to_owned());
+    }
+    if !path_parts.is_empty() {
+        command.env("PATH", path_parts.join(":"));
     }
     if !ld_parts.is_empty() {
         let joined = ld_parts
@@ -156,6 +176,9 @@ pub fn apply_android_node_env(command: &mut Command, app_root: Option<&Path>) {
             .collect::<Vec<_>>()
             .join(":");
         command.env("LD_LIBRARY_PATH", joined);
+    }
+    if let Some(tmp) = std::env::var_os("TMPDIR") {
+        command.env("PYTHONPYCACHEPREFIX", PathBuf::from(tmp).join("pycache"));
     }
     if std::env::var_os("LANG").is_none() {
         command.env("LANG", "en_US.UTF-8");
@@ -294,6 +317,11 @@ impl ExtensionHost {
             let derived_root = options.entry.parent().and_then(Path::parent);
             apply_android_node_env(&mut command, derived_root);
             command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            if let Some(preload) = options.entry.parent().map(|d| d.join("android-platform-fix.cjs"))
+                && preload.is_file()
+            {
+                command.arg("--require").arg(preload);
+            }
         }
         command
             .args(options.runtime.runtime_args())

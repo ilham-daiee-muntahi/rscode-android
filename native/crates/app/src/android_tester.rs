@@ -795,6 +795,67 @@ pub fn run_android_feature_tests(
         },
     ));
 
+    // 12b. Bundled Python 3 + pip Runtime
+    probes.push(run_probe(
+        "bundled_python_runtime",
+        "Bundled Python 3 + pip Runtime",
+        &mut on_progress,
+        || {
+            let py_link = app_root.join("usr/bin/python3");
+            let py_bin = if py_link.exists() {
+                py_link.clone()
+            } else {
+                let native_dir = std::env::var_os("RSCODE_ANDROID_NATIVE_LIB_DIR")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "RSCODE_ANDROID_NATIVE_LIB_DIR not set".to_owned())?;
+                native_dir.join("libpython.so")
+            };
+            if !py_bin.is_file() {
+                return Err(format!("missing Python binary at {}", py_bin.display()));
+            }
+            let mut cmd = Command::new(&py_bin);
+            cmd.args([
+                "-c",
+                "import sys, ssl, sqlite3, ctypes, zlib, bz2, lzma, json, venv, subprocess; out = subprocess.run('echo py-shell-ok', shell=True, capture_output=True, text=True, check=True).stdout.strip(); assert out == 'py-shell-ok'; print(sys.version.split()[0], out)",
+            ]);
+            #[cfg(target_os = "android")]
+            exthost::apply_android_node_env(&mut cmd, Some(app_root));
+            let out = cmd
+                .output()
+                .map_err(|e| format!("exec {} failed: {e}", py_bin.display()))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "python3 exited {}: stdout={} stderr={}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            let py_info = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+
+            let mut pip_cmd = Command::new(&py_bin);
+            pip_cmd.args(["-m", "pip", "--version"]);
+            #[cfg(target_os = "android")]
+            exthost::apply_android_node_env(&mut pip_cmd, Some(app_root));
+            let pip_out = pip_cmd
+                .output()
+                .map_err(|e| format!("exec pip failed: {e}"))?;
+            if !pip_out.status.success() {
+                return Err(format!(
+                    "python3 -m pip --version exited {}: stdout={} stderr={}",
+                    pip_out.status,
+                    String::from_utf8_lossy(&pip_out.stdout),
+                    String::from_utf8_lossy(&pip_out.stderr)
+                ));
+            }
+            let pip_info = String::from_utf8_lossy(&pip_out.stdout).trim().to_owned();
+            Ok((
+                format!("Python {py_info}; {pip_info}"),
+                format!("interpreter={}", py_link.display()),
+            ))
+        },
+    ));
+
     // 13. WebViews (known Android limitation)
     probes.push(ProbeResult {
         id: "webviews".to_owned(),

@@ -47,6 +47,7 @@ fi
 if [[ -f "$ROOT/out-exthost/bootstrap-exthost.js" ]]; then
   mkdir -p "$OUT/out-exthost"
   cp "$ROOT/out-exthost/bootstrap-exthost.js" "$OUT/out-exthost/bootstrap-exthost.js"
+  cp "$ROOT/port/tools/android-platform-fix.cjs" "$OUT/out-exthost/android-platform-fix.cjs"
   echo "Copied bootstrap-exthost.js for Node 24 ($(wc -c < "$OUT/out-exthost/bootstrap-exthost.js") bytes)"
 fi
 

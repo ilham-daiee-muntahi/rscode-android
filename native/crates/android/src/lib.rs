@@ -411,15 +411,38 @@ mod imp {
         if !tmp_raw.is_empty() {
             let _ = std::fs::create_dir_all(&tmp_raw);
             // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
-            unsafe { std::env::set_var("TMPDIR", &tmp_raw) };
+            unsafe {
+                std::env::set_var("TMPDIR", &tmp_raw);
+                std::env::set_var("PYTHONPYCACHEPREFIX", PathBuf::from(&tmp_raw).join("pycache"));
+            }
         }
         if !native_lib_raw.is_empty() {
             // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
             unsafe { std::env::set_var("RSCODE_ANDROID_NATIVE_LIB_DIR", &native_lib_raw) };
         }
         if !app_root.as_os_str().is_empty() {
+            let usr_root = app_root.join("usr");
+            let usr_bin = usr_root.join("bin");
+            let mut path_parts = vec![usr_bin.to_string_lossy().into_owned()];
+            if !native_lib_raw.is_empty() {
+                path_parts.push(native_lib_raw.clone());
+            }
+            if let Ok(existing) = std::env::var("PATH")
+                && !existing.is_empty()
+            {
+                path_parts.push(existing);
+            } else {
+                path_parts.push("/system/bin".to_owned());
+            }
             // SAFETY: Called once in `nativeInit` before spawning any Rust worker threads.
-            unsafe { std::env::set_var("RSCODE_ANDROID_APP_ROOT", &app_root) };
+            // Note: Keep LD_LIBRARY_PATH scoped to child processes in `apply_android_node_env`
+            // so Termux's libc++_shared.so never collides with the NDK libc++_shared.so in-process.
+            unsafe {
+                std::env::set_var("RSCODE_ANDROID_APP_ROOT", &app_root);
+                std::env::set_var("PYTHONHOME", &usr_root);
+                std::env::set_var("PREFIX", &usr_root);
+                std::env::set_var("PATH", path_parts.join(":"));
+            }
         }
         if !home_dir.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(&home_dir);
